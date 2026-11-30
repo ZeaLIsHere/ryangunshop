@@ -21,6 +21,7 @@ class AppTextField extends StatelessWidget {
     this.enabled = true,
     this.autofocus = false,
     this.onChanged,
+    this.onFieldSubmitted,
     super.key,
   }) : assert(
          controller == null || initialValue == null,
@@ -44,6 +45,7 @@ class AppTextField extends StatelessWidget {
   final bool enabled;
   final bool autofocus;
   final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onFieldSubmitted;
 
   @override
   Widget build(BuildContext context) {
@@ -57,6 +59,7 @@ class AppTextField extends StatelessWidget {
       textInputAction: textInputAction,
       validator: validator,
       onChanged: onChanged,
+      onFieldSubmitted: onFieldSubmitted,
       decoration: InputDecoration(
         labelText: label,
         hintText: hintText,

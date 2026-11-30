@@ -5,6 +5,10 @@ import 'package:flutter/material.dart';
 
 import '../core/config/firebase_bootstrap.dart';
 import '../core/data/app_database.dart';
+import '../core/data/drift_auth_repository.dart';
+import '../core/data/firebase_auth_repository.dart';
+import '../core/data/firestore_product_repository.dart';
+import '../core/data/firestore_transaction_repository.dart';
 import '../core/data/sync/drift_sync_queue.dart';
 import '../core/data/sync/cloud_read_through.dart';
 import '../core/data/sync/firestore_sync_target.dart';
@@ -35,7 +39,7 @@ class _RyanGunshopAppState extends State<RyanGunshopApp> {
       ? AppDatabase(openAppDatabase())
       : null;
   late final SyncQueue? _syncQueue =
-      _database == null || !FirebaseBootstrap.enabled
+      _database == null || !FirebaseBootstrap.storeSyncEnabled
       ? null
       : DriftSyncQueue(_database);
   late final SyncEngine? _syncEngine =
@@ -46,24 +50,68 @@ class _RyanGunshopAppState extends State<RyanGunshopApp> {
           target: FirestoreSyncTarget(
             firestore: FirebaseFirestore.instance,
             storeId: FirebaseBootstrap.storeId,
+            resolveStoreId: () => _session.activeStoreId,
           ),
         );
   late final CloudReadThrough? _cloudReadThrough =
-      _database == null || !FirebaseBootstrap.isReady
+      _database == null ||
+          !FirebaseBootstrap.isReady ||
+          !FirebaseBootstrap.storeSyncEnabled
       ? null
       : CloudReadThrough(
           database: _database,
           fetch: FirestoreReadSource(
             FirebaseFirestore.instance,
             storeId: FirebaseBootstrap.storeId,
+            resolveStoreId: () => _session.activeStoreId,
           ).fetch,
         );
+  late final FirestoreProductRepository? _remoteProducts =
+      _database == null &&
+          FirebaseBootstrap.isReady &&
+          FirebaseBootstrap.storeSyncEnabled
+      ? FirestoreProductRepository(
+          firestore: FirebaseFirestore.instance,
+          resolveStoreId: () => _session.activeStoreId,
+          onChanged: () => _session.notifyCloudDataChanged(),
+        )
+      : null;
+  late final FirestoreTransactionRepository? _remoteTransactions =
+      _database == null &&
+          FirebaseBootstrap.isReady &&
+          FirebaseBootstrap.storeSyncEnabled
+      ? FirestoreTransactionRepository(
+          firestore: FirebaseFirestore.instance,
+          resolveStoreId: () => _session.activeStoreId,
+          onChanged: () => _session.notifyCloudDataChanged(),
+        )
+      : null;
   late final AppSession _session =
       widget.session ??
       AppSession(
         database: _database,
         syncQueue: _syncQueue,
         cloudReadThrough: _cloudReadThrough,
+        authRepository: FirebaseBootstrap.isReady
+            ? FirebaseAuthRepository(
+                localCache: _database != null
+                    ? DriftAuthRepository(_database)
+                    : null,
+              )
+            : null,
+        productRepositoryOverride: _remoteProducts,
+        transactionRepositoryOverride: _remoteTransactions,
+        onStoreActivated: () {
+          if (_syncEngine != null && _session.activeStoreId != null) {
+            unawaited(_syncEngine.flush());
+          }
+        },
+        onInvalidateRemoteCaches: () {
+          _remoteProducts?.invalidateCache();
+          _remoteTransactions?.invalidateCache();
+        },
+        requireActiveStoreForCloud: true,
+        nonBlockingCloudRead: true,
       );
   late final bool _ownsSession = widget.session == null;
   Timer? _syncTimer;
@@ -74,8 +122,11 @@ class _RyanGunshopAppState extends State<RyanGunshopApp> {
     _session.addListener(_refreshStartup);
     _session.loadLocalSummary();
     if (_syncEngine != null) {
-      unawaited(_syncEngine.flush());
+      if (_session.activeStoreId != null) {
+        unawaited(_syncEngine.flush());
+      }
       _syncTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+        if (!_session.isAuthenticated || _session.activeStoreId == null) return;
         unawaited(_syncEngine.flush());
         unawaited(_session.refreshCloud());
       });
@@ -84,7 +135,9 @@ class _RyanGunshopAppState extends State<RyanGunshopApp> {
 
   void _refreshStartup() {
     if (mounted) setState(() {});
-    if (_syncEngine != null) {
+    if (_syncEngine != null &&
+        _session.isAuthenticated &&
+        _session.activeStoreId != null) {
       unawaited(_syncEngine.flush());
     }
   }

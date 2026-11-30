@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import '../config/firebase_bootstrap.dart';
 import '../data/app_database.dart';
 import '../data/cart_draft_repository.dart';
 import '../data/drift_product_repository.dart';
@@ -32,6 +33,12 @@ class AppSession extends ChangeNotifier {
     this.syncQueue,
     this.cloudReadThrough,
     AuthRepository? authRepository,
+    this.productRepositoryOverride,
+    this.transactionRepositoryOverride,
+    this.onStoreActivated,
+    this.onInvalidateRemoteCaches,
+    this.requireActiveStoreForCloud = false,
+    this.nonBlockingCloudRead = false,
   })  : _inMemoryProducts = InMemoryProductRepository([]),
         cart = CartViewModel(withSampleItems: false),
         _todayRevenue = 0,
@@ -76,9 +83,12 @@ class AppSession extends ChangeNotifier {
   UserAccount? _currentUser;
   StoreInfo? _currentStore;
   bool _authReady = false;
+  int _authRevision = 0;
+  Future<void>? _authRestoreFuture;
 
   UserAccount? get currentUser => _currentUser;
   StoreInfo? get currentStore => _currentStore;
+  String? get activeStoreId => _currentUser?.activeStoreId;
   bool get isAuthenticated => _currentUser != null;
   bool get isAuthReady => _authReady;
   bool get isOwner => _currentUser?.isOwner ?? (_role == UserRole.owner);
@@ -89,25 +99,56 @@ class AppSession extends ChangeNotifier {
   /// Antrean Firestore. Kosong berarti aplikasi berjalan lokal saja.
   final SyncQueue? syncQueue;
   final CloudReadThrough? cloudReadThrough;
+  final ProductRepository? productRepositoryOverride;
+  final TransactionRepository? transactionRepositoryOverride;
+  final VoidCallback? onStoreActivated;
+  final VoidCallback? onInvalidateRemoteCaches;
+  final bool requireActiveStoreForCloud;
+  final bool nonBlockingCloudRead;
   final InMemoryProductRepository _inMemoryProducts;
   late final InMemoryTransactionRepository _inMemoryTransactions;
   final CartViewModel cart;
+
+  bool get _usesCloudDirectRepositories =>
+      database == null &&
+      (productRepositoryOverride != null ||
+          transactionRepositoryOverride != null);
+
+  bool get _canReadCloud =>
+      !requireActiveStoreForCloud ||
+      (activeStoreId != null && activeStoreId!.isNotEmpty);
+
+  Future<void> Function()? get _beforeReadCallback {
+    if (!_canReadCloud || cloudReadThrough == null) return null;
+    return nonBlockingCloudRead
+        ? cloudReadThrough!.scheduleRefresh
+        : cloudReadThrough!.refresh;
+  }
 
   ProductRepository get productRepository => database != null
       ? DriftProductRepository(
           database!,
           queue: syncQueue,
-          beforeRead: cloudReadThrough?.refresh,
+          beforeRead: _beforeReadCallback,
         )
-      : _inMemoryProducts;
+      : (productRepositoryOverride ?? _inMemoryProducts);
 
   TransactionRepository get transactionRepository => database != null
       ? DriftTransactionRepository(
           database!,
           queue: syncQueue,
-          beforeRead: cloudReadThrough?.refresh,
+          beforeRead: _beforeReadCallback,
         )
-      : _inMemoryTransactions;
+      : (transactionRepositoryOverride ?? _inMemoryTransactions);
+
+  /// Memicu pembaruan ringkasan dan UI setelah perubahan data cloud langsung.
+  void notifyCloudDataChanged() {
+    if (_disposed) return;
+    onInvalidateRemoteCaches?.call();
+    dataRevision++;
+    _summaryDirty = true;
+    unawaited(loadLocalSummary(refreshCloud: false));
+  }
 
   UserRole _role = UserRole.owner;
 
@@ -234,6 +275,10 @@ class AppSession extends ChangeNotifier {
   }
 
   Future<void> refreshCloud({bool force = false}) async {
+    if (!_canReadCloud) return;
+    if (force) {
+      onInvalidateRemoteCaches?.call();
+    }
     await cloudReadThrough?.refresh(force: force);
   }
 
@@ -349,14 +394,38 @@ class AppSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> restoreAuthSession() async {
+  Future<void> ensureAuthRestored() {
+    if (_authReady) return Future<void>.value();
+    return _authRestoreFuture ?? restoreAuthSession();
+  }
+
+  Future<void> restoreAuthSession() {
+    return _authRestoreFuture ??= _restoreAuthSessionImpl().whenComplete(() {
+      _authRestoreFuture = null;
+    });
+  }
+
+  Future<void> _restoreAuthSessionImpl() async {
+    final revision = _authRevision;
     try {
       final user = await _authRepository.getCurrentUser();
+      if (_disposed || _authRevision != revision) return;
       _currentUser = user;
       if (user != null) {
         _role = user.role;
         if (user.activeStoreId != null) {
-          _currentStore = await _authRepository.getStore(user.activeStoreId!);
+          if (database != null && FirebaseBootstrap.storeSyncEnabled) {
+            await database!.ensureStoreScope(user.activeStoreId!);
+          }
+          final store = await _authRepository.getStore(user.activeStoreId!);
+          if (_disposed || _authRevision != revision) return;
+          _currentStore = store;
+          if (database != null || _usesCloudDirectRepositories) {
+            dataRevision++;
+            _summaryDirty = true;
+            onStoreActivated?.call();
+            unawaited(loadLocalSummary(refreshCloud: true));
+          }
         } else {
           _currentStore = null;
         }
@@ -364,8 +433,10 @@ class AppSession extends ChangeNotifier {
         _currentStore = null;
       }
     } catch (_) {
-      _currentUser = null;
-      _currentStore = null;
+      if (_authRevision == revision) {
+        _currentUser = null;
+        _currentStore = null;
+      }
     } finally {
       _authReady = true;
       if (!_disposed) {
@@ -376,16 +447,7 @@ class AppSession extends ChangeNotifier {
 
   Future<UserAccount> login(String email, String password) async {
     final user = await _authRepository.login(email: email, password: password);
-    _currentUser = user;
-    _role = user.role;
-    if (user.activeStoreId != null) {
-      _currentStore = await _authRepository.getStore(user.activeStoreId!);
-    } else {
-      _currentStore = null;
-    }
-    if (!_disposed) {
-      notifyListeners();
-    }
+    await _applyAuthenticatedUser(user);
     return user;
   }
 
@@ -403,14 +465,7 @@ class AppSession extends ChangeNotifier {
       storeName: storeName,
       storeAddress: storeAddress,
     );
-    _currentUser = user;
-    _role = user.role;
-    if (user.activeStoreId != null) {
-      _currentStore = await _authRepository.getStore(user.activeStoreId!);
-    }
-    if (!_disposed) {
-      notifyListeners();
-    }
+    await _applyAuthenticatedUser(user);
     return user;
   }
 
@@ -424,17 +479,14 @@ class AppSession extends ChangeNotifier {
       email: email,
       password: password,
     );
-    _currentUser = user;
-    _role = user.role;
-    _currentStore = null;
-    if (!_disposed) {
-      notifyListeners();
-    }
+    await _applyAuthenticatedUser(user);
     return user;
   }
 
   Future<void> logout() async {
     await _authRepository.logout();
+    _authRevision++;
+    _authReady = true;
     _currentUser = null;
     _currentStore = null;
     if (!_disposed) {
@@ -446,16 +498,35 @@ class AppSession extends ChangeNotifier {
     if (_currentUser == null) return;
     final updated = await _authRepository.getCurrentUser();
     if (updated != null) {
-      _currentUser = updated;
-      _role = updated.role;
-      if (updated.activeStoreId != null) {
-        _currentStore = await _authRepository.getStore(updated.activeStoreId!);
+      await _applyAuthenticatedUser(updated);
+    }
+  }
+
+  Future<void> _applyAuthenticatedUser(UserAccount user) async {
+    _authRevision++;
+    _authReady = true;
+    _currentUser = user;
+    _role = user.role;
+    if (user.activeStoreId != null) {
+      if (database != null && FirebaseBootstrap.storeSyncEnabled) {
+        await database!.ensureStoreScope(user.activeStoreId!);
+      }
+      _currentStore = await _authRepository.getStore(user.activeStoreId!);
+    } else {
+      _currentStore = null;
+    }
+    if (database != null || _usesCloudDirectRepositories) {
+      dataRevision++;
+      _summaryDirty = true;
+      if (user.activeStoreId != null) {
+        onStoreActivated?.call();
+        unawaited(loadLocalSummary(refreshCloud: true));
       } else {
-        _currentStore = null;
+        unawaited(loadLocalSummary(refreshCloud: false));
       }
-      if (!_disposed) {
-        notifyListeners();
-      }
+    }
+    if (!_disposed) {
+      notifyListeners();
     }
   }
 

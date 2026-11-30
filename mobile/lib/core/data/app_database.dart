@@ -357,6 +357,44 @@ class AppDatabase extends _$AppDatabase {
       }
     });
   }
+
+  /// Menjaga cache produk, nota, keranjang, dan layout lokal terisolasi per toko
+  /// saat pengguna berpindah ke toko berbeda di perangkat yang sama.
+  Future<bool> ensureStoreScope(String storeId) async {
+    final cleanId = storeId.trim();
+    if (cleanId.isEmpty) return false;
+    return localWrite(() async {
+      await customStatement('''
+        CREATE TABLE IF NOT EXISTS app_sync_scope (
+          id INTEGER PRIMARY KEY,
+          store_id TEXT NOT NULL
+        );
+      ''');
+      final existing = await customSelect(
+        'SELECT store_id FROM app_sync_scope WHERE id = 1',
+      ).getSingleOrNull();
+      final previousStoreId = existing?.read<String>('store_id');
+      var clearedOldStore = false;
+      if (previousStoreId != null && previousStoreId != cleanId) {
+        final pending = await select(syncOutboxEntries).get();
+        if (pending.isNotEmpty) {
+          return false;
+        }
+        await delete(products).go();
+        await delete(transactions).go();
+        await delete(transactionItems).go();
+        await delete(monitorLayouts).go();
+        await delete(cartDraftItems).go();
+        await delete(cartDrafts).go();
+        clearedOldStore = true;
+      }
+      await customStatement(
+        'INSERT OR REPLACE INTO app_sync_scope (id, store_id) VALUES (1, ?)',
+        [cleanId],
+      );
+      return clearedOldStore;
+    });
+  }
 }
 
 class CheckoutLine {

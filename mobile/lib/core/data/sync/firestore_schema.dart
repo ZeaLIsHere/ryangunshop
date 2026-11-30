@@ -274,6 +274,31 @@ abstract final class FirestoreSchema {
     }
   }
 
+  /// Mengubah milidetik pada field waktu (`createdAt`, `updatedAt`, `deletedAt`)
+  /// menjadi [Timestamp] Firestore secara rekursif.
+  static Map<String, dynamic> withFirestoreTimestamps(
+    Map<String, Object?> payload,
+  ) => payload.map((key, value) => MapEntry(key, _convertTimestampField(key, value)));
+
+  static Object? _convertTimestampField(String field, Object? value) {
+    if (value is int &&
+        (field == 'createdAt' ||
+            field == 'updatedAt' ||
+            field == 'deletedAt')) {
+      return Timestamp.fromMillisecondsSinceEpoch(value);
+    }
+    if (value is Map) {
+      return value.map(
+        (key, item) =>
+            MapEntry(key.toString(), _convertTimestampField('', item)),
+      );
+    }
+    if (value is List) {
+      return [for (final item in value) _convertTimestampField('', item)];
+    }
+    return value;
+  }
+
   static String _text(Object? value, {bool allowEmpty = false}) {
     if (value is! String || (!allowEmpty && value.trim().isEmpty)) {
       throw const FormatException('Teks dokumen tidak valid');

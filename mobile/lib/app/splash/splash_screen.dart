@@ -19,6 +19,9 @@ class SplashScreen extends StatefulWidget {
   /// Durasi signature motion pembuka.
   static const Duration motionDuration = Duration(milliseconds: 1450);
 
+  /// Durasi motion singkat untuk pengguna yang sudah melewati onboarding.
+  static const Duration fastMotionDuration = Duration(milliseconds: 850);
+
   @override
   State<SplashScreen> createState() => _SplashScreenState();
 }
@@ -27,7 +30,9 @@ class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: SplashScreen.motionDuration,
+    duration: AppStartupState.hasSeenOnboarding
+        ? SplashScreen.fastMotionDuration
+        : SplashScreen.motionDuration,
   );
 
   late final Animation<double> _logoScale = Tween<double>(
@@ -62,13 +67,24 @@ class _SplashScreenState extends State<SplashScreen>
       return;
     }
 
+    // Pulihkan sesi autentikasi secara paralel saat animasi splash berjalan.
+    final authFuture = AppSessionScope.maybeOf(context)?.ensureAuthRestored();
+
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     if (reduceMotion) {
       _controller.value = 1;
     } else {
       await _controller.forward();
     }
+    await authFuture;
 
+    if (!mounted) {
+      return;
+    }
+    final session = AppSessionScope.maybeOf(context);
+    if (session != null && !session.isAuthReady) {
+      await session.ensureAuthRestored();
+    }
     if (!mounted) {
       return;
     }

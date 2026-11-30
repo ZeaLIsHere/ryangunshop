@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
+import '../../../app/routing/app_router.dart';
 import '../../../core/data/product_record.dart';
 import '../../../core/data/product_repository.dart';
 import '../../../core/format/rupiah.dart';
@@ -190,9 +191,7 @@ class _BarcodeLabelsScreenState extends State<BarcodeLabelsScreen> {
 
   Future<void> _openCatalog() async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => ProductCatalog(repository: _repository),
-      ),
+      AppRouter.smoothRoute(ProductCatalog(repository: _repository)),
     );
     if (mounted && _owner) await _load();
   }

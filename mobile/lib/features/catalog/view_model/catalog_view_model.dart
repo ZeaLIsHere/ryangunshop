@@ -46,8 +46,10 @@ class CatalogViewModel extends ChangeNotifier {
       return;
     }
     final version = ++_loadVersion;
-    _scenario = CatalogScenario.loading;
-    notifyListeners();
+    if (_products.isEmpty) {
+      _scenario = CatalogScenario.loading;
+      notifyListeners();
+    }
     try {
       final records = await source.listProducts();
       if (_disposed || version != _loadVersion) return;

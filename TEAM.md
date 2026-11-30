@@ -3,19 +3,16 @@
 Dokumen ini menetapkan peran, kepemilikan berkas, dan urutan pekerjaan tiga anggota
 tim agar porsi kerja seimbang dan jejak kontribusinya terlihat jelas di GitHub.
 
-**Cakupan berjalan — 19 November 2026:** tahap UI-only sudah dilewati. POS Android
-memakai cloud-first native `CloudReadThrough` dengan cache/operasi offline
-SQLite/Drift, kamera `mobile_scanner`, kelola produk pemilik dan label Code128,
-laporan PDF/XLSX berbagi Android, serta analitik repository nyata. Firebase
-native/outbox bersakelar dan IyanBoT/Groq terintegrasi. Impor Firestore sudah
-terverifikasi; APK cloud-first dan unduh data lewat aplikasi nyata belum
-terverifikasi. Pengujian live Groq dijeda pengguna; QRIS nyata belum terverifikasi.
-Basis kode terakhir dipush: `a85a159`.
-
-Branch `feat/ui-shell-owner-barcode` membantu Tariq. Pengguna menyetujui integrasi
-lintas fitur pada branch ini; kepemilikan dan review PR tetap berlaku, bukan izin
-umum mengubah berkas di luar tugas aktif. Pemilik/kasir dipilih di Pengaturan
-tanpa login: pembatasan kelola produk bukan batas keamanan produksi.
+**Cakupan berjalan — 30 November 2026:** branch `main` (`162d3da` + pembaruan
+Fullstack Firebase & Optimasi Navigasi/UX). Aplikasi terhubung **Firebase Auth
+dan Cloud Firestore** multi-toko (`FirebaseAuthRepository`, `FirestoreProductRepository`,
+`FirestoreTransactionRepository`), dengan fallback SQLite/Drift lokal (`ensureStoreScope`
+per toko, `CloudReadThrough` non-blocking SWR, dan outbox). Pemilik memverifikasi
+email kasir (`lookupInvitableCashier`) sebelum mengirim undangan; kasir yang
+bergabung otomatis berbagi data toko Owner. `AppShell` memakai *lazy tab mounting*,
+transisi cepat `AppRouter.smoothRoute` (190 ms), `crossfadeDuration` 200 ms, serta
+`SplashScreen` 850 ms pasca-onboarding. Validasi terakhir: analyzer bersih,
+**305/305 `flutter test` lulus**, serta build Web dan Android debug APK sukses.
 
 `TEAM.md` adalah peta **siapa mengerjakan apa**, sedangkan papan status pengerjaan ada
 di `PROGRESS.md`. Berkas itu mencatat tugas yang sudah selesai, yang sedang jalan,

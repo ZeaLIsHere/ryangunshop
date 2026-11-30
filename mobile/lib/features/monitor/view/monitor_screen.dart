@@ -1,6 +1,9 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../../../app/routing/app_router.dart';
 import '../../../core/config/firebase_bootstrap.dart';
 import '../../../core/data/monitor_layout_repository.dart';
 import '../../../core/data/sync/monitor_sync.dart';
@@ -31,6 +34,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
   bool _checkingCloud = false;
   bool _filterAlertsOnly = false;
   String? _searchHighlightedId;
+  String? _remoteLayoutToken;
+  int _remoteLayoutRevision = 0;
+  Set<String> _remoteAssignedProductIds = <String>{};
 
   bool get _owner =>
       mounted && AppSessionScope.of(context).role.canManageProducts;
@@ -48,10 +54,13 @@ class _MonitorScreenState extends State<MonitorScreen> {
       final repo = MonitorLayoutRepository(
         db,
         queue: session.syncQueue,
-        fetchRemote: FirebaseBootstrap.isReady
+        fetchRemote:
+            FirebaseBootstrap.isReady &&
+                FirebaseBootstrap.storeSyncEnabled &&
+                session.activeStoreId != null
             ? () => fetchMonitorLayout(
                 FirebaseFirestore.instance,
-                FirebaseBootstrap.storeId,
+                session.activeStoreId ?? FirebaseBootstrap.storeId,
               )
             : null,
       );
@@ -67,6 +76,54 @@ class _MonitorScreenState extends State<MonitorScreen> {
           expectedRevision: revision,
           canSave: () => _owner,
         ),
+        canEdit: () => _owner,
+      );
+      _model!.load();
+    } else if (_model == null &&
+        db == null &&
+        _owner &&
+        FirebaseBootstrap.isReady &&
+        FirebaseBootstrap.storeSyncEnabled &&
+        session.activeStoreId != null) {
+      _model = MonitorViewModel(
+        loadLayout: () async {
+          final storeId = session.activeStoreId;
+          if (storeId == null || storeId.isEmpty) return null;
+          final remote = await fetchMonitorLayout(
+            FirebaseFirestore.instance,
+            storeId,
+          );
+          if (remote == null) return null;
+          _remoteLayoutToken = remote.token;
+          _remoteAssignedProductIds = remote.layout.assignments.keys.toSet();
+          if (_remoteLayoutRevision == 0) _remoteLayoutRevision = 1;
+          return (layout: remote.layout, revision: _remoteLayoutRevision);
+        },
+        loadProducts: () => session.productRepository.listProducts(),
+        saveLayout: (layout, revision) async {
+          final storeId = session.activeStoreId;
+          if (storeId == null || storeId.isEmpty) {
+            throw StateError('Belum ada toko aktif');
+          }
+          final random = Random.secure();
+          final token =
+              'layout_${List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
+          final changed = {
+            ..._remoteAssignedProductIds,
+            ...layout.assignments.keys,
+          }.toList();
+          await writeMonitorLayout(FirebaseFirestore.instance, storeId, {
+            'layout': layout.toJson(),
+            'token': token,
+            'baseToken': _remoteLayoutToken,
+            'productIds': changed,
+          });
+          _remoteLayoutToken = token;
+          _remoteAssignedProductIds = layout.assignments.keys.toSet();
+          _remoteLayoutRevision = revision + 1;
+          session.notifyCloudDataChanged();
+          return (layout: layout, revision: _remoteLayoutRevision);
+        },
         canEdit: () => _owner,
       );
       _model!.load();
@@ -107,7 +164,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
     if (model == null || !_owner) return;
     model.edit();
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => MonitorEditorScreen(viewModel: model)),
+      AppRouter.smoothRoute(MonitorEditorScreen(viewModel: model)),
     );
     if (mounted) {
       await model.load();

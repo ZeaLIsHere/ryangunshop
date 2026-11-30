@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../app/routing/app_router.dart';
 import '../../../core/format/rupiah.dart';
 import '../../../core/session/app_session.dart';
 
@@ -247,8 +248,8 @@ class ProductDetailSheet extends StatelessWidget {
                       final navigator = Navigator.of(context);
                       navigator.pop();
                       final updated = await navigator.push<CatalogProduct>(
-                        MaterialPageRoute(
-                          builder: (_) => ProductFormScreen(
+                        AppRouter.smoothRoute(
+                          ProductFormScreen(
                             initialProduct: product,
                             existingProducts: existingProducts,
                             isLocal: isLocal,

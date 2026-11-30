@@ -44,6 +44,50 @@ void main() {
     expect(find.text(SettingsSample.rolesSectionTitle), findsNothing);
   });
 
+  testWidgets('kasir terhubung menampilkan profil toko milik pemilik', (
+    tester,
+  ) async {
+    _usePhoneViewport(tester);
+    final session = AppSession();
+    addTearDown(session.dispose);
+
+    final owner = await session.registerOwner(
+      name: 'Pemilik Toko',
+      email: 'pemilik_store@toko.com',
+      password: 'password123',
+      storeName: 'Toko Utama',
+    );
+    await session.logout();
+
+    final cashier = await session.registerCashier(
+      name: 'Kasir Dua',
+      email: 'kasir2@toko.com',
+      password: 'password123',
+    );
+    await session.logout();
+
+    await session.login('pemilik_store@toko.com', 'password123');
+    final inv = await session.authRepository.createInvitation(
+      storeId: owner.activeStoreId!,
+      cashierEmail: 'kasir2@toko.com',
+    );
+    await session.logout();
+
+    await session.login('kasir2@toko.com', 'password123');
+    await session.authRepository.acceptInvitation(
+      invitationId: inv.id,
+      cashierId: cashier.id,
+    );
+    await session.refreshCurrentUser();
+
+    await tester.pumpWidget(_host(const SettingsScreen(), session));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Toko Utama'), findsOneWidget);
+    expect(find.text('Alamat toko belum diisi'), findsOneWidget);
+    expect(find.text('Mengikuti data toko Pemilik'), findsOneWidget);
+  });
+
   testWidgets('profil warung kosong tidak memakai data contoh', (tester) async {
     _usePhoneViewport(tester);
     final session = AppSession();

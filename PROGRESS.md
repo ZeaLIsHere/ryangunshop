@@ -15,7 +15,27 @@ berjalan tanpa harus menebak dari riwayat commit.
   pengujian sudah selesai tetapi verifikasi emulator atau tinjauan PR belum ada, dan
   `selesai` hanya bila seluruh poin "Definisi selesai" di `TEAM.md` terpenuhi.
 
-## Kondisi terkini — 23 November 2026
+## Kondisi terkini — 30 November 2026
+
+- **Integrasi Fullstack Firebase Auth, Multi-Toko & Undang Kasir selesai di kode:**
+  - `FirebaseAuthRepository` menghubungkan registrasi/login Owner dan Kasir ke **Firebase Authentication** + dokumen Firestore (`users/{uid}`, `stores/{storeId}`, `stores/{storeId}/members/{uid}`, `cashier_invitations/{invitationId}`), dengan fallback `DriftAuthRepository` saat `FIREBASE_ENABLED=false`.
+  - Pembedaan peran saat daftar: Owner wajib membuat toko, sementara Kasir mendaftar tanpa toko awal lalu menerima undangan dari Owner agar `activeStoreId` dan seluruh data toko (produk, stok, nota, monitor) otomatis mengikuti toko Owner.
+  - Verifikasi email kasir pada `InviteCashierSheet`: Owner mengecek keberadaan & validitas akun kasir melalui `lookupInvitableCashier()` sebelum tombol **"Kirim Undangan"** aktif.
+  - Isolasi data lokal per toko: `AppDatabase.ensureStoreScope` membersihkan cache SQLite ketika pengguna berpindah/login dengan `storeId` berbeda; `FirestoreSyncTarget`, `CloudReadThrough`, `MonitorScreen`, dan `SettingsScreen` membaca `storeId` dinamis dari toko aktif akun.
+  - Web Fullstack: `FirestoreProductRepository` dan `FirestoreTransactionRepository` aktif langsung terhadap Firestore per toko saat `FIREBASE_ENABLED=true`.
+  - Keamanan Firestore (`firebase/firestore.rules`): mewajibkan `request.auth != null`, validasi peran Owner/Kasir, serta keanggotaan toko pada seluruh koleksi toko dan undangan kasir.
+- **Optimasi Kecepatan Navigasi, Caching & UX (`navigation-ux-performance-plan`) selesai:**
+  - Non-blocking cloud read (SWR): menambahkan `CloudReadThrough.scheduleRefresh()` dan `nonBlockingCloudRead: true` di `AppSession`/`app.dart` agar UI tidak menunggu timeout server 8 detik saat berpindah tab/halaman, dipadu cache TTL 15 detik per `storeId` & invalidasi cache otomatis pada `FirestoreProductRepository` dan `FirestoreTransactionRepository`.
+  - Optimasi `AppShell`: *lazy tab mounting* pada `IndexedStack(key: AppShell.tabsKey)`, mempertahankan scroll/search `ProductCatalog` & state `DashboardScreen` lintas transaksi (menghapus key dinamis `todayTransactionCount` dan `_dashboardRevision`), precache ikon navigasi, feedback haptic ringan (`HapticFeedback.selectionClick`), serta scroll-to-top saat tab aktif ditekan ulang.
+  - Transisi mulus & splash adaptif: `AppRouter.smoothRoute` (190 ms fade+slide), `PageTransitionsTheme` di `AppTheme`, `crossfadeDuration` 200 ms, serta `SplashScreen.fastMotionDuration` 850 ms pasca-onboarding dengan `ensureAuthRestored()` paralel.
+  - Zero-flash data refresh & micro-UX: `CatalogViewModel` dan `ReportsViewModel` tidak menghapus daftar aktif dengan spinner ketika memuat ulang data, `RepaintBoundary` membungkus `CatalogProductCard`, serta `AppTextField.onFieldSubmitted` dihubungkan ke submit keyboard di `RegisterScreen` dan `InviteCashierSheet`.
+- **Validasi kode & build (30 November 2026):**
+  - `flutter analyze --no-pub`: **0 issue** (bersih).
+  - `flutter test`: **305/305 lulus** (`All tests passed!`).
+  - `flutter build web --no-pub --dart-define-from-file=../.env`: **berhasil** (`mobile/build/web`).
+  - `flutter build apk --debug --dart-define-from-file=../.env`: **berhasil** (`mobile/build/app/outputs/flutter-apk/app-debug.apk`). Device belum dipasang di sesi terakhir karena `adb devices` kosong.
+
+## Riwayat kondisi — 23 November 2026
 
 - Peningkatan UI/UX Monitor Toko isometrik 2.5D selesai:
   - Render kanvas 2.5D tematik diperkaya: tekstur visual unik untuk rak berambalan, kulkas kaca biru es dengan gagang vertikal, etalase display kaca, dan meja kasir counter register.
@@ -111,7 +131,7 @@ berkas checklist terpisah.
 | Monitor pemilik (tata letak isometrik & stok) | `mobile/lib/features/monitor/` | Koordinasi pada `TEAM.md` | review |
 | Autentikasi, multi-peran & kelola kasir | `mobile/lib/features/auth/`, `mobile/lib/features/cashier_management/` | Tim | review |
 
-## Sistem Autentikasi Multi-Peran & Manajemen Kasir — 23 November 2026, review
+## Fondasi Awal Autentikasi Multi-Peran & Manajemen Kasir (Lokal Drift) — 23 November 2026, riwayat
 
 - Sistem Autentikasi & Multi-Peran (`mobile/lib/features/auth/`):
   1. Registrasi Akun Multi-Peran (`RegisterScreen`): pendaftaran terpisah antara Owner (Pemilik Toko) dan Kasir. Form Owner mewajibkan input informasi toko (Nama Toko & Alamat) dan otomatis mengaitkan Owner sebagai pemilik utama toko tersebut. Form Kasir mendaftarkan akun tanpa kepemilikan toko awal.

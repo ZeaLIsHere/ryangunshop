@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../app/routing/app_router.dart';
 import '../../../core/data/product_repository.dart';
 import '../../../core/session/app_session.dart';
 
@@ -76,8 +77,8 @@ class _ProductCatalogState extends State<ProductCatalog> {
   void _openProductForm([CatalogProduct? product]) async {
     if (!_canManageProducts) return;
     final result = await Navigator.of(context).push<CatalogProduct>(
-      MaterialPageRoute(
-        builder: (_) => ProductFormScreen(
+      AppRouter.smoothRoute(
+        ProductFormScreen(
           initialProduct: product,
           existingProducts: _viewModel.allProducts,
           isLocal: _viewModel.isLocal,
@@ -93,8 +94,8 @@ class _ProductCatalogState extends State<ProductCatalog> {
   void _openBarcodeLabels() {
     if (!_canManageProducts) return;
     Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => BarcodeLabelsScreen(
+      AppRouter.smoothRoute<void>(
+        BarcodeLabelsScreen(
           repository:
               widget.repository ??
               AppSessionScope.maybeOf(context)?.productRepository,
@@ -375,11 +376,13 @@ class _ProductCatalogState extends State<ProductCatalog> {
                                 const SizedBox(width: AppSpacing.sm),
                               Expanded(
                                 child: row * columns + column < products.length
-                                    ? CatalogProductCard(
-                                        product:
+                                    ? RepaintBoundary(
+                                        child: CatalogProductCard(
+                                          product:
+                                              products[row * columns + column],
+                                          onTap: () => _openProductDetail(
                                             products[row * columns + column],
-                                        onTap: () => _openProductDetail(
-                                          products[row * columns + column],
+                                          ),
                                         ),
                                       )
                                     : const SizedBox.shrink(),

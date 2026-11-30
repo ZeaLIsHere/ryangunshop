@@ -18,17 +18,26 @@ class CloudSnapshot {
 }
 
 class FirestoreReadSource {
-  const FirestoreReadSource(this.firestore, {required this.storeId});
+  const FirestoreReadSource(
+    this.firestore, {
+    required this.storeId,
+    this.resolveStoreId,
+  });
 
   final FirebaseFirestore firestore;
   final String storeId;
+  final String? Function()? resolveStoreId;
 
   Future<CloudSnapshot> fetch() async {
+    final targetStoreId = resolveStoreId?.call() ?? storeId;
+    if (targetStoreId.trim().isEmpty) {
+      throw StateError('Belum ada toko aktif');
+    }
     final deadline = DateTime.now().add(const Duration(seconds: 8));
     // Koleksi/halaman bukan snapshot server atomik lintas kueri.
     final collections = await Future.wait([
-      _collection(FirestoreSchema.productsPath(storeId), deadline),
-      _collection(FirestoreSchema.transactionsPath(storeId), deadline),
+      _collection(FirestoreSchema.productsPath(targetStoreId), deadline),
+      _collection(FirestoreSchema.transactionsPath(targetStoreId), deadline),
     ]);
     return CloudSnapshot(
       products: collections[0],
@@ -105,6 +114,18 @@ class CloudReadThrough extends ChangeNotifier {
       return Future.value();
     }
     return _reading = _refresh().whenComplete(() => _reading = null);
+  }
+
+  /// Memicu pembaruan server di latar belakang tanpa memblokir pembacaan SQLite
+  /// lokal (pola *stale-while-revalidate*) agar navigasi antar layar tetap instan.
+  Future<void> scheduleRefresh() {
+    if (!_disposed &&
+        _reading == null &&
+        _rawFetch == null &&
+        (_nextRead == null || !now().isBefore(_nextRead!))) {
+      unawaited(refresh());
+    }
+    return Future.value();
   }
 
   Future<Set<String>> _pending() async {

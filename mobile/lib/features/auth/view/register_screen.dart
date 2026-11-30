@@ -142,7 +142,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                           Expanded(
                             child: _RoleCard(
                               title: 'Pemilik Toko',
-                              subtitle: 'Kelola toko, denah, stok & kasir',
+                              subtitle: 'Admin toko: kelola stok, denah & kasir',
                               icon: Icons.store_outlined,
                               isSelected: isOwner,
                               onTap: () => vm?.setRegisterRole(UserRole.owner),
@@ -236,6 +236,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                               textInputAction: isOwner
                                   ? TextInputAction.next
                                   : TextInputAction.done,
+                              onSubmitted:
+                                  isOwner ? null : (_) => _handleRegister(),
                             ),
 
                             // Bagian Khusus Pemilik: Toko
@@ -264,6 +266,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                 hintText: 'Jl. Contoh No. 123',
                                 controller: _storeAddressController,
                                 textInputAction: TextInputAction.done,
+                                onFieldSubmitted: (_) => _handleRegister(),
                               ),
                             ] else ...[
                               // Catatan Khusus Kasir
@@ -350,6 +353,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     required String label,
     required TextEditingController controller,
     required TextInputAction textInputAction,
+    ValueChanged<String>? onSubmitted,
   }) {
     final theme = Theme.of(context);
     return Column(
@@ -367,6 +371,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           controller: controller,
           obscureText: _obscurePassword,
           textInputAction: textInputAction,
+          onSubmitted: onSubmitted,
           decoration: InputDecoration(
             hintText: 'Minimal 6 karakter',
             filled: true,

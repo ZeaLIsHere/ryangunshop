@@ -1,21 +1,26 @@
-# Firebase native: konfigurasi dan batas verifikasi
+# Firebase Auth, Firestore & Sinkronisasi RyanGunshop
 
-Status: **19 November 2026**, acuan kode `a85a159`. Baca POS native sudah
-cloud-first saat Firebase siap, dengan SQLite/Drift sebagai cache/fallback.
-Penulisan POS tetap lokal lalu outbox. Bootstrap, `SyncEngine`, dan read-through
-sudah di kode; APK cloud-first **belum dibangun/dipasang**, baca native langsung
-serta unggah outbox perangkat belum terverifikasi.
+Status: **30 November 2026**, branch `main` (pembaruan Fullstack Firebase Auth,
+Multi-Toko, dan SWR Non-Blocking). Aplikasi kini beroperasi **fullstack** saat
+`FIREBASE_ENABLED=true`:
+- **Autentikasi & Multi-Toko (`FirebaseAuthRepository`):** Registrasi dan Login
+  Pemilik/Kasir menggunakan Firebase Authentication dan menyimpan profil pengguna,
+  toko, keanggotaan, serta undangan kasir di Cloud Firestore. Fallback ke
+  `DriftAuthRepository` tersedia bila integrasi Firebase dimatikan.
+- **Native:** SQLite/Drift (skema v8) diisolasi per toko melalui
+  `AppDatabase.ensureStoreScope(activeStoreId)`. Penulisan POS tetap lokal +
+  outbox agar tahan offline; pembacaan cloud melalui `CloudReadThrough` berjalan
+  **non-blocking** (`scheduleRefresh()`, mode SWR) sehingga pergantian halaman
+  tetap instan.
+- **Web:** menggunakan `FirestoreProductRepository` dan
+  `FirestoreTransactionRepository` langsung terhadap Firestore per `activeStoreId`,
+  dengan cache in-memory TTL **15 detik** per toko yang otomatis diinvalidasi
+  saat penulisan/checkout.
 
-Impor berizin melalui Google Cloud CLI sudah create-only dan read-back
-terverifikasi: **90 dokumen, 24 produk, 66 nota tunai, 394 unit, Rp3.035.800**,
-10–24 November 2026 inklusif (15 hari, termasuk tanggal mendatang), pada
-`iyangunshop`, `stores/toko-utama`. Tidak menimpa dokumen lama. Data tampil
-normal tanpa label contoh/sintetis/demo; asal dicatat lewat metadata internal.
-CLI sudah dipasang dan diotorisasi pengguna; tidak perlu mencetak kredensial.
-
-**Risiko tetap:** GET tanpa autentikasi masih HTTP 200. Impor admin bukan bukti
-rules aman, autentikasi aplikasi, isolasi tenant, atau pemulihan perangkat baru.
-Tidak ada perubahan rules/auth; login/PIN/Anonymous Auth tidak diminta.
+**Keamanan (`firebase/firestore.rules`):** akses baca/tulis publik telah ditutup di
+sumber aturan repositori — mewajibkan `request.auth != null`, kecocokan peran, dan
+keanggotaan toko aktif. Pastikan rules dan `firebase/firestore.indexes.json`
+selalu terdeploy di konsol Firebase proyek aktif.
 
 ## Konfigurasi build saat ini
 
@@ -25,23 +30,26 @@ kredensial. Nama flag berasal dari `mobile/lib/core/config/firebase_bootstrap.da
 
 | Flag | Peran |
 |---|---|
-| `FIREBASE_ENABLED` | Sakelar integrasi; bawaan `false` |
-| `FIREBASE_STORE_ID` | Segmen toko; bawaan kode `toko-utama` |
-| `FIREBASE_API_KEY` | Konfigurasi SDK |
-| `FIREBASE_PROJECT_ID` | ID proyek |
+| `FIREBASE_ENABLED` | Sakelar utama autentikasi & Firestore; bawaan `false` |
+| `FIREBASE_STORE_SYNC_ENABLED` | Sakelar sinkronisasi data toko; otomatis mengikuti `FIREBASE_ENABLED` kecuali disetel `'false'` |
+| `FIREBASE_STORE_ID` | ID toko cadangan saat offline/anonim lokal; bawaan `toko-utama` (pada akun login dipakai `activeStoreId` toko akun) |
+| `FIREBASE_API_KEY` | Konfigurasi SDK Web/Native |
+| `FIREBASE_PROJECT_ID` | ID proyek Firebase |
 | `FIREBASE_APP_ID` | ID aplikasi |
 | `FIREBASE_MESSAGING_SENDER_ID` | Konfigurasi pengirim |
-| `FIREBASE_STORAGE_BUCKET` | Konfigurasi bucket; bukan bukti unggah foto |
+| `FIREBASE_STORAGE_BUCKET` | Konfigurasi bucket |
+| `FIREBASE_AUTH_DOMAIN` | Domain auth untuk Web (`flutter build web`) |
+| `FIREBASE_MEASUREMENT_ID` | ID pengukuran opsional Web |
+| `FIREBASE_IOS_BUNDLE_ID` | Bundle ID iOS opsional |
 
-Bootstrap juga menerima opsi platform lain yang tersedia di kode. Bila API key,
-project ID, dan app ID lengkap, kode membentuk `FirebaseOptions`; bila tidak,
-SDK mencoba konfigurasi native. Jangan menganggap isi konfigurasi privat sudah
-valid hanya karena nama flag tersedia.
+Bootstrap juga menerima konfigurasi platform native (`google-services.json` /
+`GoogleService-Info.plist`) bila opsi eksplisit belum diisi lengkap.
 
-Dari `mobile/`, memakai konfigurasi privat yang telah disiapkan pemilik proyek:
+Dari `mobile/`, build & jalankan dengan konfigurasi privat:
 
 ```bash
 flutter run --dart-define-from-file=../.env
+flutter build web --no-pub --dart-define-from-file=../.env
 flutter build apk --debug --dart-define-from-file=../.env
 ```
 
@@ -51,117 +59,76 @@ klien maupun Git. API key Firebase tidak menggantikan autentikasi dan aturan
 keamanan. Kunci Groq di aplikasi klien juga tidak boleh dianggap rahasia aman;
 penggunaan produksi memerlukan rancangan perlindungan tersendiri.
 
-## Alur yang sudah ada di kode, bukan bukti APK terpasang
+## Alur integrasi saat ini
 
-Acuan: `mobile/lib/app/app.dart`, `mobile/lib/core/config/firebase_bootstrap.dart`,
-dan `mobile/lib/core/data/sync/`.
+Acuan: `mobile/lib/app/app.dart`, `mobile/lib/core/data/firebase_auth_repository.dart`,
+`mobile/lib/core/data/firestore_product_repository.dart`,
+`mobile/lib/core/data/firestore_transaction_repository.dart`, dan
+`mobile/lib/core/data/sync/`.
 
-1. Pada native dengan database lokal dan `FIREBASE_ENABLED`, aplikasi membuat
-   `DriftSyncQueue` dan memasukkannya ke `AppSession`.
-2. Bila SDK siap, aplikasi membuat `SyncEngine` dengan `FirestoreSyncTarget`.
-3. `flush()` dipanggil saat startup, notifikasi perubahan sesi, dan timer setiap
-   **15 detik** selama aplikasi berjalan. Ini bukan Android background service,
-   bukan jaminan sinkronisasi ketika aplikasi ditutup, dan bukan listener khusus
-   koneksi kembali.
-4. Target menulis ke `stores/{storeId}/products/{productId}` dan
-   `stores/{storeId}/transactions/{transactionId}`. Produk memakai merge;
-   nota ditulis utuh. Hapus produk mengirim tombstone `deletedAt`.
-5. Entri berhasil dikeluarkan dari antrean. Kegagalan mencatat `attempts` dan
-   `lastError`, lalu menghentikan putaran. Jadwal saat ini interval tetap,
-   **bukan exponential backoff** untuk penguras outbox. Backoff baca cloud
-   30 detik adalah mekanisme terpisah.
-6. Read-through native meminta `Source.server` untuk produk dan nota, memakai
-   ulang hasil sukses **15 detik**, backoff gagal **30 detik**, timeout **8 detik**.
-   Kegagalan memakai SQLite tanpa mengklaim cache sebagai data cloud terbaru.
-   Fetch native tidak dapat dibatalkan; request masih dilacak sampai selesai
-   agar tidak overlap, dan hasil yang terlambat tidak diimpor.
-7. Snapshot divalidasi sebelum impor SQLite. Guard outbox pending/revisi tulis
-   lokal melindungi perubahan produk, penghapusan, dan nota lokal. Impor nota
-   tidak mengurangi stok lagi atau membuat checkout/outbox baru. Ack nota
-   outbox lama dan antrean rekonsiliasi stok dilakukan atomik; regresinya diuji.
-8. `dataRevision` menyegarkan Beranda, Produk, Statistik, dan laporan ketika data
-   berubah, tidak hanya saat jumlah nota hari ini berubah.
+1. Ketika `FIREBASE_ENABLED=true` dan `FirebaseBootstrap.isReady`, aplikasi
+   memakai `FirebaseAuthRepository` serta menyinkronkan target toko berdasarkan
+   `activeStoreId` pengguna yang sedang masuk (Pemilik atau Kasir terundang).
+2. Pada native dengan SQLite/Drift, pergantian atau login akun memanggil
+   `AppDatabase.ensureStoreScope(activeStoreId)` sehingga cache produk, nota,
+   draft, outbox, dan layout tidak bercampur antartoko.
+3. Bila `storeSyncEnabled` aktif dan pengguna memiliki `activeStoreId`, aplikasi
+   membuat `SyncEngine` + `FirestoreSyncTarget` dan menguras outbox saat startup,
+   perubahan sesi, dan timer tiap **15 detik** selama aplikasi aktif (bukan
+   background service Android).
+4. Target menulis ke `stores/{storeId}/products/{productId}`,
+   `stores/{storeId}/transactions/{transactionId}`, dan
+   `stores/{storeId}/layouts/main`. Hapus produk mengirim tombstone `deletedAt`.
+5. `CloudReadThrough` memakai `Source.server`, reuse hasil **15 detik**, backoff
+   **30 detik**, timeout **8 detik**. Pada sesi aplikasi (`app.dart`), pembacaan
+   menggunakan `scheduleRefresh()` (*non-blocking SWR*) agar antarmuka langsung
+   merender cache lokal tanpa menunggu server.
+6. Pada **Web**, `FirestoreProductRepository` dan `FirestoreTransactionRepository`
+   membaca dan menulis langsung ke Firestore per `activeStoreId`, didukung
+   in-memory cache TTL **15 detik** serta invalidasi otomatis lewat
+   `onInvalidateRemoteCaches` dan checkout.
+7. Pembacaan penuh memakai halaman 500 dengan batas **10.000 dokumen per koleksi**;
+   stok lintas perangkat masih **last-write-wins**.
 
-Pembacaan melakukan **full scan**, halaman 500 dokumen dengan batas **10.000
-per koleksi**; snapshot yang melewati batas ditolak, bukan diimpor sebagian.
-Koleksi/halaman bukan snapshot server atomik. Stok lintas perangkat masih
-**last-write-wins**, tidak aman untuk penjualan bersamaan. Reuse 15 detik
-mengurangi frekuensi, bukan menghapus biaya read Firestore.
+## Autentikasi, Peran & Keamanan Rules
 
-Produk yang sudah ada sebelum antrean aktif **tidak otomatis di-backfill**.
-Draft keranjang tetap lokal. Web tidak memakai SQLite, queue, atau sinkronisasi
-native. POS lokal tidak memerlukan `backend-agent` untuk transaksi tunai.
+Pemilihan peran demo di Pengaturan telah dihapus. Peran (`owner` / `cashier`)
+berasal dari profil pengguna terdaftar di Firebase Authentication + Firestore
+`users/{uid}`, dan divalidasi bersama keanggotaan `stores/{storeId}/members/{uid}`
+serta undangan `cashier_invitations/{invitationId}` oleh `firebase/firestore.rules`.
 
-`FirebaseBootstrap.isReady` hanya berarti SDK berhasil diinisialisasi. Itu tidak
-membuktikan izin tulis, data sudah terkirim, atau data dapat dipulihkan. Bahkan
-outbox kosong tidak membuktikan semua produk lama sudah berada di cloud.
-
-## Peran lokal bukan autentikasi Firestore
-
-Pengaturan mengganti mode pemilik/kasir tanpa login atau PIN. Guard pemilik
-melindungi alur UI dan penyimpanan produk lokal, bukan identitas pengguna cloud.
-Jangan menganggap `FIREBASE_STORE_ID` sebagai isolasi tenant atau bukti keanggotaan.
-
-Skema dalam `firestore-schema.md` memisahkan payload aktif, bukti impor, dan
-usulan masa depan.
-Dokumen anggota, custom claims, aturan berbasis pengguna, indeks, dan prosedur
-pemulihan yang direncanakan tidak boleh dianggap sudah dideploy atau diuji.
-Mengaktifkan Anonymous pada konsol saja tidak membuat aplikasi otomatis login.
-Jangan membuka aturan publik untuk melewati kegagalan izin tulis.
-
-## Pemeriksaan native/keamanan berikutnya — bukan tugas dokumentasi
-
-1. Bangun/pasang APK cloud-first pada tugas terpisah yang disetujui, lalu
-   verifikasi baca server, cache, dan pembaruan UI pada perangkat. Jangan
-   menambahkan login/PIN/Anonymous Auth; perubahan keamanan perlu persetujuan
-   tersendiri, bukan prasyarat yang diam-diam mengubah cakupan.
-2. Audit aturan dan indeks terhadap jalur target aktual; uji penolakan akses
-   lintas toko serta penulisan tanpa izin sebelum deployment yang disetujui.
-3. Buat perubahan produk/nota uji; cocokkan dokumen server, payload, dan
-   penyelesaian outbox. Inisialisasi SDK saja tidak cukup.
-4. Uji kegagalan izin/jaringan, antrean yang tertahan, retry, dan restart aplikasi.
-5. Uji read-through pada database/perangkat kosong. Parser/impor produk dan
-   nota sudah ada; pemulihan produksi belum terverifikasi. Backfill produk lama
-   dan penyelesaian konflik stok lintas perangkat masih pekerjaan terpisah.
-6. Pastikan biaya, kuota, dan data toko yang keluar ke Firebase disetujui.
-   Perubahan paket berbayar, layanan, atau dependensi tetap perlu persetujuan.
-
-Tidak ada deploy, akses konsol, pembacaan rahasia, atau uji jaringan dalam tugas
-dokumentasi ini. Uji Groq langsung juga tetap dijeda atas permintaan pengguna.
+Saat Pemilik mengundang kasir lewat `InviteCashierSheet`, sistem memanggil
+`lookupInvitableCashier` untuk memastikan email terdaftar sebagai akun Kasir yang
+valid sebelum undangan dibuat. Ketika Kasir menerima undangan, `activeStoreId`
+disetel ke toko Pemilik sehingga kasir langsung berbagi katalog, stok, transaksi,
+dan data Monitor toko tersebut.
 
 ## Menonaktifkan integrasi
 
-Build ulang dengan `FIREBASE_ENABLED=false`, termasuk override bila konfigurasi
-privat memuat nilai `true`:
+Build ulang dengan `FIREBASE_ENABLED=false` (atau matikan `FIREBASE_STORE_SYNC_ENABLED=false`
+jika hanya ingin menonaktifkan sinkronisasi toko saat pengujian lokal):
 
 ```bash
 flutter run --dart-define-from-file=../.env --dart-define=FIREBASE_ENABLED=false
 ```
 
-Pada jalur kode saat ini, queue/engine tidak dibuat bila flag mati. SQLite lokal
-tetap dipakai; entri outbox lama dan data server tidak otomatis dihapus. Penulisan
-baru saat queue tidak tersedia tidak otomatis mendapat backfill setelah flag
-kembali aktif. Menonaktifkan integrasi bukan prosedur pemulihan atau penghapusan
-cadangan cloud.
+Saat `FIREBASE_ENABLED=false`, aplikasi memakai `DriftAuthRepository` dan SQLite
+lokal sepenuhnya tanpa koneksi Firebase.
 
-## Monitor — tidak menambah koleksi pada tugas ini
+## Monitor — sinkronisasi layout
 
-[Monitor](monitor-plan.md) mulai dibangun pada fondasi layout lokal. Kandidat halaman
-native 2.5D membaca `product.stock`, ambang, dan satu `fixtureId` per produk.
-Persistensi lokal layout/fixture memakai SQLite skema 7. Aturan akses cloud dan
-sinkronisasi layout masih usulan; tidak ada koleksi layout aktif yang dibuktikan
-oleh impor 90 dokumen.
-Tidak deploy, seed layout, mengubah rules, atau menambah dependensi pada tugas ini.
+[Monitor](monitor-plan.md) menggunakan tabel lokal `monitor_layouts` (skema v8) dan
+menargetkan dokumen Firestore `stores/{storeId}/layouts/main` (`{layout, token}`)
+berdasarkan `activeStoreId` pengguna melalui `MonitorSync`.
 
 ## Bukti validasi terakhir dan riwayat
 
-**19 November 2026:** analyzer bersih, **240 test Flutter + 12 test Node lulus**,
-termasuk guard pending, impor idempoten, dan rekonsiliasi stok legacy. Impor
-server berizin/read-back sudah terverifikasi sebagaimana rincian di atas.
-APK cloud-first belum dibangun/dipasang; baca native langsung belum diverifikasi.
-Tidak menjalankan ulang test atau operasi jaringan pada pembaruan dokumentasi ini.
+**30 November 2026:** `flutter analyze --no-pub` bersih (**0 issue**), **305/305
+`flutter test` lulus** (`cloud_read_through_test.dart`, `firebase_auth_repository_test.dart`,
+`cashier_invitation_management_test.dart`, `auth_ui_test.dart`, `app_shell_test.dart`,
+dll.), serta build Web dan Android debug APK (`--dart-define-from-file=../.env`)
+berhasil diselesaikan. Deployment rules & uji skenario multi-perangkat live di
+perangkat fisik tetap perlu diverifikasi di konsol/perangkat target.
 
-**Riwayat sebelum cloud-first, 15 November 2026:** analyzer bersih, **212 test
-lulus**, APK dibangun sekitar **51 detik**, dipasang dengan `adb install -r`,
-dan diluncurkan pada Samsung. Bukti ini tidak berlaku sebagai build/install
-cloud-first, audit tenant, pemulihan, atau pemeriksaan visual/alur Android penuh.
+**Riwayat sebelumnya:** tahap 19–23 November 2026 mencakup verifikasi impor awal 90
+dokumen `stores/toko-utama`, peningkatan kanvas 2.5D Monitor, serta 268–289 test lulus.

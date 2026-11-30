@@ -48,6 +48,7 @@ class _CashierManagementScreenState extends State<CashierManagementScreen>
       context: context,
       isScrollControlled: true,
       builder: (_) => InviteCashierSheet(
+        onCheckEmail: vm.checkCashierEmail,
         onInvite: (email) async {
           final ok = await vm.inviteCashier(email);
           if (ok && mounted) {
@@ -60,6 +61,7 @@ class _CashierManagementScreenState extends State<CashierManagementScreen>
           }
           return ok;
         },
+        getErrorMessage: () => vm.errorMessage,
       ),
     );
   }

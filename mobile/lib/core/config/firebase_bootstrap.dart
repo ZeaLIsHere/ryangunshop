@@ -16,8 +16,17 @@ import '../data/sync/firestore_schema.dart';
 /// 2. `google-services.json` di Android atau `GoogleService-Info.plist` di iOS
 ///    bila berkas itu tersedia.
 abstract final class FirebaseBootstrap {
-  /// Sakelar utama integrasi cloud.
+  /// Sakelar utama integrasi Firebase (autentikasi & cloud).
   static const bool enabled = bool.fromEnvironment('FIREBASE_ENABLED');
+
+  static const String _storeSyncFlag = String.fromEnvironment(
+    'FIREBASE_STORE_SYNC_ENABLED',
+  );
+
+  /// Sakelar sinkronisasi data toko (produk, nota, layout) ke Firestore.
+  /// Aktif otomatis ketika `FIREBASE_ENABLED=true`, kecuali disetel `false`.
+  static bool get storeSyncEnabled =>
+      enabled && _storeSyncFlag.toLowerCase() != 'false';
 
   /// Cabang data toko yang dipakai, misalnya `toko-utama`.
   static const String storeId = String.fromEnvironment(

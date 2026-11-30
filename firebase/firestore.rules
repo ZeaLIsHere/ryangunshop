@@ -1,12 +1,310 @@
 rules_version = '2';
+
+// ===============================================================
+// Model Data yang Diasumsikan (Assumed Data Model)
+// ===============================================================
+//
+// Koleksi: users/{uid}
+//   - id: string (wajib, harus sama dengan uid, 1..128 karakter) [immutabel]
+//   - name: string (wajib, 1..120 karakter)
+//   - email: string (wajib, email huruf kecil valid, 3..254 karakter) [immutabel]
+//   - role: string (wajib, 'owner' | 'cashier') [immutabel]
+//   - activeStoreId: string | null (wajib ada; pada registrasi kasir wajib null, pada registrasi pemilik boleh null atau ID toko miliknya)
+//   - createdAt: timestamp (wajib) [immutabel]
+//
+// Koleksi: stores/{storeId}
+//   - id: string (wajib, harus sama dengan storeId, 1..128 karakter) [immutabel]
+//   - name: string (wajib, 1..120 karakter)
+//   - ownerId: string (wajib, uid pemilik, 1..128 karakter) [immutabel]
+//   - address: string | null (opsional, maksimal 300 karakter)
+//   - createdAt: timestamp (wajib) [immutabel]
+//
+// Subkoleksi: stores/{storeId}/members/{uid}
+//   - id: string (wajib, 1..260 karakter) [immutabel oleh non-kasir]
+//   - storeId: string (wajib, harus sama dengan storeId) [immutabel]
+//   - userId: string (wajib, harus sama dengan uid) [immutabel]
+//   - userName: string (wajib, 1..120 karakter)
+//   - userEmail: string (wajib, email huruf kecil valid, 3..254 karakter)
+//   - role: string (wajib, 'owner' | 'cashier') [immutabel]
+//   - joinedAt: timestamp (wajib)
+//   - isActive: bool (wajib)
+//
+// Subkoleksi toko lainnya:
+//   - stores/{storeId}/products/{productId}
+//   - stores/{storeId}/transactions/{transactionId}
+//   - stores/{storeId}/meta/{metaId}
+//   - stores/{storeId}/layouts/{layoutId}
+//
+// Koleksi: cashier_invitations/{invitationId}
+//   - id: string (wajib, harus sama dengan invitationId, 1..128 karakter) [immutabel]
+//   - storeId: string (wajib, 1..128 karakter) [immutabel]
+//   - storeName: string (wajib, 1..120 karakter) [immutabel]
+//   - ownerId: string (wajib, uid pemilik toko, 1..128 karakter) [immutabel]
+//   - ownerEmail: string (wajib, email huruf kecil valid atau '', <= 254 karakter) [immutabel]
+//   - cashierEmail: string (wajib, email huruf kecil valid, 3..254 karakter) [immutabel]
+//   - status: string (wajib, 'pending' | 'accepted' | 'rejected' | 'cancelled')
+//   - createdAt: timestamp (wajib) [immutabel]
+//   - respondedAt: timestamp | null (wajib ada; null saat pending, timestamp saat direspons)
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Seluruh data satu warung berada di bawah stores/{storeId}.
-    match /stores/{storeId} {
-      // Profil toko diubah lewat Firebase Console atau Admin SDK saja.
-      allow read: if isMember(storeId);
-      allow write: if false;
 
+    // ===============================================================
+    // Fungsi Pembantu Umum (Helper Functions)
+    // ===============================================================
+
+    // Memastikan permintaan berasal dari pengguna terautentikasi.
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Memastikan pengguna adalah pemilik dokumen berdasarkan UID path.
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Memastikan dokumen hanya memuat field yang diizinkan (mencegah polusi skema).
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Memastikan seluruh field wajib tersedia pada dokumen.
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Memastikan field yang bersifat tetap tidak berubah saat pembaruan.
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Memvalidasi panjang string pada nilai langsung.
+    function isNonEmptyString(value, minLen, maxLen) {
+      return value is string && value.size() >= minLen && value.size() <= maxLen;
+    }
+
+    // Memvalidasi format email standar.
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 3 &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Memvalidasi email huruf kecil sesuai normalisasi aplikasi.
+    function isValidLowercaseEmail(email) {
+      return isValidEmail(email) && email == email.lower();
+    }
+
+    // Mengambil status keberadaan dan data profil pengguna pemanggil.
+    function callerUserExists() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function callerUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    // Memeriksa apakah pemanggil adalah akun Pemilik terautentikasi.
+    function isAuthenticatedOwner() {
+      return callerUserExists() && callerUserData().role == 'owner';
+    }
+
+    // Memeriksa apakah pemanggil adalah pemilik sah dari toko tertentu.
+    function isStoreOwner(storeId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/stores/$(storeId)) &&
+        get(/databases/$(database)/documents/stores/$(storeId)).data.ownerId == request.auth.uid;
+    }
+
+    // Memeriksa apakah pemanggil adalah pemilik toko setelah batch selesai.
+    function isStoreOwnerAfter(storeId) {
+      return isAuthenticated() &&
+        getAfter(/databases/$(database)/documents/stores/$(storeId)).data.ownerId == request.auth.uid;
+    }
+
+    // Memeriksa apakah pengguna adalah anggota aktif toko setelah batch selesai.
+    function isActiveMemberAfter(storeId, uid) {
+      return isAuthenticated() &&
+        getAfter(/databases/$(database)/documents/stores/$(storeId)/members/$(uid)).data.isActive == true;
+    }
+
+    // Memeriksa apakah pemanggil adalah kasir yang diundang berdasarkan email token.
+    function isInvitedCashier(invitationData) {
+      return isAuthenticated() &&
+        request.auth.token.email != null &&
+        invitationData.cashierEmail == request.auth.token.email.lower();
+    }
+
+    // Pengguna dianggap anggota bila klaim token atau dokumen keanggotaan aktif
+    // menyebut toko tersebut (isActive != false mendukung kompatibilitas data lama).
+    function isMember(storeId) {
+      return isAuthenticated() &&
+        (
+          request.auth.token.storeId == storeId ||
+          (
+            exists(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid)).data.get('isActive', true) != false
+          )
+        );
+    }
+
+    // ===============================================================
+    // Validator Domain (Dipanggil pada create dan update)
+    // ===============================================================
+
+    function isValidUser(data, uid) {
+      return hasOnlyAllowedFields(['id', 'name', 'email', 'role', 'activeStoreId', 'createdAt']) &&
+        hasRequiredFields(['id', 'name', 'email', 'role', 'activeStoreId', 'createdAt']) &&
+        isNonEmptyString(data.id, 1, 128) &&
+        data.id == uid &&
+        isNonEmptyString(data.name, 1, 120) &&
+        isValidLowercaseEmail(data.email) &&
+        data.role in ['owner', 'cashier'] &&
+        (data.activeStoreId == null || isNonEmptyString(data.activeStoreId, 1, 128)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStore(data, storeId) {
+      return hasOnlyAllowedFields(['id', 'name', 'ownerId', 'address', 'createdAt']) &&
+        hasRequiredFields(['id', 'name', 'ownerId', 'createdAt']) &&
+        isNonEmptyString(data.id, 1, 128) &&
+        data.id == storeId &&
+        isNonEmptyString(data.name, 1, 120) &&
+        isNonEmptyString(data.ownerId, 1, 128) &&
+        (!('address' in data) || data.address == null || (data.address is string && data.address.size() <= 300)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStoreMember(data, storeId, uid) {
+      return hasOnlyAllowedFields(['id', 'storeId', 'userId', 'userName', 'userEmail', 'role', 'joinedAt', 'isActive']) &&
+        hasRequiredFields(['id', 'storeId', 'userId', 'userName', 'userEmail', 'role', 'joinedAt', 'isActive']) &&
+        isNonEmptyString(data.id, 1, 260) &&
+        isNonEmptyString(data.storeId, 1, 128) &&
+        data.storeId == storeId &&
+        isNonEmptyString(data.userId, 1, 128) &&
+        data.userId == uid &&
+        isNonEmptyString(data.userName, 1, 120) &&
+        isValidLowercaseEmail(data.userEmail) &&
+        data.role in ['owner', 'cashier'] &&
+        data.joinedAt is timestamp &&
+        data.isActive is bool;
+    }
+
+    function isValidCashierInvitation(data, invitationId) {
+      return hasOnlyAllowedFields([
+          'id', 'storeId', 'storeName', 'ownerId', 'ownerEmail',
+          'cashierEmail', 'status', 'createdAt', 'respondedAt'
+        ]) &&
+        hasRequiredFields([
+          'id', 'storeId', 'storeName', 'ownerId', 'ownerEmail',
+          'cashierEmail', 'status', 'createdAt', 'respondedAt'
+        ]) &&
+        isNonEmptyString(data.id, 1, 128) &&
+        data.id == invitationId &&
+        isNonEmptyString(data.storeId, 1, 128) &&
+        isNonEmptyString(data.storeName, 1, 120) &&
+        isNonEmptyString(data.ownerId, 1, 128) &&
+        (data.ownerEmail == '' || isValidLowercaseEmail(data.ownerEmail)) &&
+        isValidLowercaseEmail(data.cashierEmail) &&
+        data.status in ['pending', 'accepted', 'rejected', 'cancelled'] &&
+        data.createdAt is timestamp &&
+        (data.respondedAt == null || data.respondedAt is timestamp);
+    }
+
+    // ===============================================================
+    // Aturan Koleksi: users/{uid}
+    // ===============================================================
+
+    match /users/{uid} {
+      // Pengguna dapat membaca profilnya sendiri; pemilik toko dapat mencari
+      // tepat satu akun berdasarkan email sebelum mengirim undangan kasir.
+      allow get: if isOwner(uid);
+      allow list: if isAuthenticatedOwner() &&
+        request.query.limit is int &&
+        request.query.limit <= 1;
+
+      // Pengguna membuat dokumen profilnya sendiri saat registrasi atau
+      // provisi otomatis; kasir wajib memulai dengan activeStoreId == null,
+      // sedangkan pemilik boleh memulai dengan activeStoreId == null (saat data
+      // toko disimpan lokal) atau menunjuk ke toko miliknya pada batch yang sama.
+      allow create: if isOwner(uid) &&
+        isValidUser(request.resource.data, uid) &&
+        request.auth.token.email != null &&
+        request.resource.data.email == request.auth.token.email.lower() &&
+        (
+          (request.resource.data.role == 'cashier' &&
+           request.resource.data.activeStoreId == null) ||
+          (request.resource.data.role == 'owner' &&
+           (
+             request.resource.data.activeStoreId == null ||
+             (
+               request.resource.data.activeStoreId is string &&
+               isStoreOwnerAfter(request.resource.data.activeStoreId)
+             )
+           ))
+        );
+
+      // Pembaruan profil:
+      // 1) Pengguna memperbarui profilnya sendiri tanpa mengubah role/identitas
+      //    (termasuk mengatur activeStoreId saat menerima undangan).
+      // 2) Pemilik toko menghapus kasir aktif dari tokonya (activeStoreId -> null)
+      //    bersamaan dengan penonaktifan dokumen anggota pada batch yang sama.
+      allow update: if isAuthenticated() &&
+        isValidUser(request.resource.data, uid) &&
+        (
+          (
+            isOwner(uid) &&
+            areImmutableFieldsUnchanged(['id', 'email', 'role', 'createdAt']) &&
+            (
+              request.resource.data.activeStoreId == resource.data.activeStoreId ||
+              request.resource.data.activeStoreId == null ||
+              (
+                request.resource.data.activeStoreId is string &&
+                isActiveMemberAfter(request.resource.data.activeStoreId, uid)
+              )
+            )
+          ) ||
+          (
+            uid != request.auth.uid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeStoreId']) &&
+            resource.data.role == 'cashier' &&
+            resource.data.activeStoreId is string &&
+            isStoreOwner(resource.data.activeStoreId) &&
+            request.resource.data.activeStoreId == null &&
+            getAfter(/databases/$(database)/documents/stores/$(resource.data.activeStoreId)/members/$(uid)).data.isActive == false
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // Aturan Koleksi: stores/{storeId} dan Subkoleksi
+    // ===============================================================
+
+    match /stores/{storeId} {
+      // Profil toko dibaca oleh anggota aktif atau pemilik toko tersebut.
+      allow read: if isMember(storeId) ||
+        (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+
+      // Pemilik membuat tokonya sendiri (biasanya dalam satu batch registrasi).
+      allow create: if isAuthenticated() &&
+        isValidStore(request.resource.data, storeId) &&
+        request.resource.data.ownerId == request.auth.uid;
+
+      // Hanya pemilik toko yang dapat memperbarui profil tokonya tanpa mengubah ownerId/id.
+      allow update: if isAuthenticated() &&
+        resource.data.ownerId == request.auth.uid &&
+        isValidStore(request.resource.data, storeId) &&
+        areImmutableFieldsUnchanged(['id', 'ownerId', 'createdAt']);
+
+      allow delete: if false;
+
+      // Seluruh data operasional warung tetap dilindungi oleh keanggotaan aktif toko.
       match /products/{productId} {
         allow read, write: if isMember(storeId);
       }
@@ -19,23 +317,134 @@ service cloud.firestore {
         allow read, write: if isMember(storeId);
       }
 
-      // Daftar anggota hanya ditulis lewat Firebase Console atau Admin SDK.
+      match /layouts/{layoutId} {
+        allow read, write: if isMember(storeId);
+      }
+
+      // Daftar anggota toko.
       match /members/{uid} {
-        allow read: if isMember(storeId);
-        allow write: if false;
+        allow read: if isMember(storeId) ||
+          isOwner(uid) ||
+          isStoreOwner(storeId);
+
+        // Pembuatan dokumen anggota:
+        // 1) Pemilik membuat keanggotaan 'owner' saat batch registrasi toko.
+        // 2) Kasir membuat keanggotaan 'cashier' aktif saat menerima undangan.
+        allow create: if isOwner(uid) &&
+          isValidStoreMember(request.resource.data, storeId, uid) &&
+          request.resource.data.isActive == true &&
+          (
+            (
+              request.resource.data.role == 'owner' &&
+              isStoreOwnerAfter(storeId)
+            ) ||
+            (
+              request.resource.data.role == 'cashier' &&
+              request.auth.token.email != null &&
+              request.resource.data.userEmail == request.auth.token.email.lower() &&
+              exists(/databases/$(database)/documents/stores/$(storeId)) &&
+              callerUserExists() &&
+              callerUserData().role == 'cashier' &&
+              getAfter(/databases/$(database)/documents/users/$(uid)).data.activeStoreId == storeId
+            )
+          );
+
+        // Pembaruan dokumen anggota:
+        // 1) Pemilik toko menonaktifkan kasir (isActive: false).
+        // 2) Kasir yang pernah dinonaktifkan mengaktifkan kembali keanggotaan kasirnya
+        //    saat menerima undangan baru.
+        allow update: if isAuthenticated() &&
+          isValidStoreMember(request.resource.data, storeId, uid) &&
+          (
+            (
+              isStoreOwner(storeId) &&
+              resource.data.role == 'cashier' &&
+              areImmutableFieldsUnchanged(['id', 'storeId', 'userId', 'userName', 'userEmail', 'role', 'joinedAt']) &&
+              request.resource.data.isActive == false
+            ) ||
+            (
+              isOwner(uid) &&
+              resource.data.role == 'cashier' &&
+              areImmutableFieldsUnchanged(['storeId', 'userId', 'role']) &&
+              request.auth.token.email != null &&
+              request.resource.data.userEmail == request.auth.token.email.lower() &&
+              request.resource.data.isActive == true &&
+              callerUserExists() &&
+              callerUserData().role == 'cashier' &&
+              getAfter(/databases/$(database)/documents/users/$(uid)).data.activeStoreId == storeId
+            )
+          );
+
+        allow delete: if false;
       }
     }
 
-    // Pengguna dianggap anggota bila klaim token atau dokumen keanggotaan
-    // menyebut toko tersebut.
-    function isMember(storeId) {
-      return request.auth != null &&
+    // ===============================================================
+    // Aturan Koleksi: cashier_invitations/{invitationId}
+    // ===============================================================
+
+    match /cashier_invitations/{invitationId} {
+      // Dibaca oleh pemilik toko yang membuat undangan atau kasir yang diundang.
+      allow get: if isAuthenticated() &&
+        (resource.data.ownerId == request.auth.uid || isInvitedCashier(resource.data));
+
+      // Mendukung kueri listStoreInvitations (where storeId == activeStoreId milik owner)
+      // dan listCashierInvitations (where cashierEmail == email token kasir).
+      allow list: if isAuthenticated() &&
         (
-          request.auth.token.storeId == storeId ||
-          exists(
-            /databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid)
+          isInvitedCashier(resource.data) ||
+          resource.data.ownerId == request.auth.uid ||
+          (
+            isAuthenticatedOwner() &&
+            callerUserData().activeStoreId is string &&
+            resource.data.storeId == callerUserData().activeStoreId
           )
         );
+
+      // Pemilik toko membuat undangan baru berstatus 'pending'.
+      allow create: if isAuthenticated() &&
+        isValidCashierInvitation(request.resource.data, invitationId) &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.respondedAt == null &&
+        isStoreOwner(request.resource.data.storeId);
+
+      // Transisi status dari 'pending':
+      // - Pemilik membatalkan ('cancelled').
+      // - Kasir yang diundang menerima ('accepted') bersamaan dengan aktivasi anggota,
+      //   atau menolak ('rejected').
+      allow update: if isAuthenticated() &&
+        isValidCashierInvitation(request.resource.data, invitationId) &&
+        areImmutableFieldsUnchanged([
+          'id', 'storeId', 'storeName', 'ownerId', 'ownerEmail', 'cashierEmail', 'createdAt'
+        ]) &&
+        resource.data.status == 'pending' &&
+        request.resource.data.respondedAt is timestamp &&
+        (
+          (
+            resource.data.ownerId == request.auth.uid &&
+            request.resource.data.status == 'cancelled'
+          ) ||
+          (
+            isInvitedCashier(resource.data) &&
+            (
+              request.resource.data.status == 'rejected' ||
+              (
+                request.resource.data.status == 'accepted' &&
+                isActiveMemberAfter(resource.data.storeId, request.auth.uid)
+              )
+            )
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // Penolakan Bawaan (Default Deny)
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

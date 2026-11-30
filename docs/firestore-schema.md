@@ -1,51 +1,48 @@
 # Skema Firestore RyanGunshop
 
-Status: **19 November 2026**, acuan kode `a85a159`. Kontrak baca/tulis sudah
-ada di kode: baca native cloud-first, SQLite/Drift cache/fallback, penulisan POS
-lokal lalu outbox. APK cloud-first belum dibangun/dipasang dan baca native
-langsung belum diverifikasi. Impor server berizin sudah terbukti, berbeda dari
-verifikasi integrasi perangkat. Bentuk dokumen didefinisikan di
-`mobile/lib/core/data/sync/firestore_schema.dart` dan diuji di
-`mobile/test/core/data/sync_test.dart`. Target aktual diperiksa pada
-`mobile/lib/core/data/sync/firestore_sync_target.dart`.
-
-GET tanpa autentikasi masih HTTP 200: risiko baca publik belum ditutup.
-Autentikasi aplikasi, isolasi tenant, dan pemulihan perangkat baru belum
-terverifikasi. Peran Pengaturan bukan login keamanan. Tidak ada perubahan
-rules/auth atau permintaan login/PIN/Anonymous Auth.
+Status: **30 November 2026**, branch `main`. Kontrak baca/tulis aktif untuk
+**native (cloud-first SWR + SQLite/Drift skema v8 + outbox)** dan **Web (akses
+langsung Firestore + in-memory cache TTL 15 detik)**. Autentikasi menggunakan
+Firebase Auth dan dokumen multi-toko melalui `FirebaseAuthRepository`. Bentuk
+dokumen produk/nota didefinisikan di `mobile/lib/core/data/sync/firestore_schema.dart`,
+target sync di `firestore_sync_target.dart`, dan aturan akses di `firebase/firestore.rules`.
 
 ## Prinsip
 
-1. **Cloud-first untuk baca native, lokal untuk commit POS.** Server mengisi
-   cache SQLite lewat read-through; offline/gagal memakai cache. Checkout
-   mencatat nota/stok/outbox lokal terlebih dahulu. Guard pending melindungi
-   perubahan lokal yang belum terkirim dari snapshot cloud.
-2. **Jalur target per toko.** Target menulis di `stores/{storeId}`. Struktur
-   jalur ini bukan jaminan isolasi tenant; autentikasi dan aturan akses masih
-   perlu diuji. `storeId` berasal dari konfigurasi, bukan identitas terverifikasi.
+1. **Cloud-first SWR untuk native, akses langsung ber-cache TTL 15 detik untuk Web.**
+   Pada native, `CloudReadThrough` menjalankan `scheduleRefresh()` secara
+   non-blocking di latar belakang sementara UI segera membaca SQLite cache/outbox.
+   Pada Web, `FirestoreProductRepository` & `FirestoreTransactionRepository`
+   memakai cache memori per `storeId` selama 15 detik dan menginvalidasi saat tulis/checkout.
+2. **Isolasi Multi-Toko (`stores/{storeId}`).** `storeId` berasal dari `activeStoreId`
+   akun yang login (`users/{uid}`). Saat toko aktif berubah di perangkat native,
+   `AppDatabase.ensureStoreScope(storeId)` mengisolasi/membersihkan cache SQLite.
 3. **Nominal berupa bilangan bulat rupiah.** Tidak ada `double`, sehingga tidak
    ada pembulatan yang bergeser antarperangkat.
-4. **ID stabil.** Produk/nota POS (`TRX-...`) dibuat lokal; tool impor memakai
-   ID stabil sendiri dan create-only. Pengiriman/impor ulang tidak menggandakan
-   nota atau menjalankan pengurangan stok checkout lagi.
-5. **Versi skema.** Setiap dokumen menyimpan `schemaVersion`. Perubahan bentuk
-   wajib menaikkan `FirestoreSchema.version` dan menambah catatan migrasi di
-   bawah.
+4. **ID stabil.** Produk/nota POS (`TRX-...`) dibuat lokal; pengiriman/impor ulang
+   tidak menggandakan nota atau menjalankan pengurangan stok checkout lagi.
+5. **Versi skema.** `FirestoreSchema.version = 1` untuk dokumen produk/nota;
+   `AppDatabase.schemaVersion = 8` untuk SQLite/Drift.
 
 ## Struktur koleksi
 
 ```text
-stores/{storeId}
-├── products/{productId}
-└── transactions/{transactionId}
+users/{uid}                             # Profil pengguna (role owner/cashier, activeStoreId)
+cashier_invitations/{invitationId}      # Undangan kasir dari owner ke kasir (pending/accepted/rejected/cancelled)
+stores/{storeId}                        # Metadata toko (nama, alamat, ownerId)
+├── members/{uid}                       # Anggota toko (owner & kasir terhubung)
+├── products/{productId}                # Katalog & stok produk (soft delete deletedAt)
+├── transactions/{transactionId}        # Riwayat nota & snapshot barang
+└── layouts/{layoutId}                  # Tata letak & penempatan Monitor 2.5D (main)
 ```
 
-Ini dua koleksi data aktif pada kontrak dan impor terverifikasi. `meta/sync`
-(cadangan kontrak), `members/{uid}` (usulan akses), serta persistensi layout
-Monitor **bukan koleksi aktif yang terverifikasi**.
+`cartDrafts` **tidak** disinkronkan ke Firestore; draft keranjang tetap lokal
+pada perangkat yang sedang dipakai.
 
-`cartDrafts` **tidak** disinkronkan. Draft keranjang hanya berarti pada perangkat
-yang sedang dipakai dan sudah tersimpan di SQLite.
+Aturan keamanan aktif di repositori (`firebase/firestore.rules`) mewajibkan
+`request.auth != null`, validasi peran, dan keanggotaan toko pada `users`,
+`stores/{storeId}`, seluruh sub-koleksinya (`products`, `transactions`, `meta`,
+`layouts`, `members`), serta `cashier_invitations`.
 
 ### `products/{productId}`
 
@@ -231,24 +228,22 @@ keamanan atau layanan tambahan.
 
 | Tahap | Isi | Status |
 |---|---|---|
-| 1 | Skema dokumen, outbox, mesin sinkronisasi, konfigurasi Firebase | selesai (lapisan) |
-| 2 | Identitas/keanggotaan toko dan aturan keamanan | belum disetujui; tidak menambah login/PIN/Anonymous Auth |
-| 3 | `flush()` startup, perubahan sesi, timer 15 detik selama aplikasi berjalan | terpasang; unggah nyata belum terverifikasi |
-| 4 | Read-through produk/nota ke SQLite | kode dan test ada; baca native/perangkat baru belum live terverifikasi |
-| 5 | Penyelesaian konflik stok beberapa perangkat | belum; last-write-wins tidak aman serentak |
-| 6 | QRIS, foto produk, dan laporan berbasis cloud | belum |
+| 1 | Skema dokumen, outbox, mesin sinkronisasi, konfigurasi Firebase | selesai |
+| 2 | Firebase Auth, keanggotaan toko, undangan kasir & `firestore.rules` | selesai di kode & rules; uji deploy/emulator produksi mengikuti target |
+| 3 | `flush()` startup, perubahan sesi, timer 15 detik selama aplikasi aktif | aktif di native (`FIREBASE_ENABLED=true`) |
+| 4 | Read-through SWR produk/nota ke SQLite + cache TTL 15 detik Web | selesai (`scheduleRefresh()` & repositori Firestore Web) |
+| 5 | Penyelesaian konflik stok beberapa perangkat | belum; masih last-write-wins |
+| 6 | QRIS resmi, foto produk, dan laporan berbasis cloud | belum (QRIS masih simulasi) |
 
-### Batasan yang harus disepakati sebelum tahap 2
+### Batasan saat ini
 
-- **Konflik stok:** dua perangkat yang menjual barang sama dapat saling
-  menimpa. Solusi yang disarankan: transaksi stok memakai
-  `FieldValue.increment(-qty)` dan server menolak stok negatif lewat aturan atau
-  Cloud Function.
+- **Konflik stok:** dua perangkat yang menjual barang sama secara bersamaan masih
+  memakai last-write-wins. Solusi jangka panjang yang disarankan: transaksi stok
+  memakai `FieldValue.increment(-qty)` dan validasi server.
 - **Draft keranjang tidak disinkronkan** agar kasir tidak melihat keranjang
   perangkat lain.
 - **QRIS belum tercatat** karena pembayaran QRIS masih simulasi.
-- **Peran pengguna** masih lokal (`AppSession`), belum menjadi klaim Firebase.
-- **Hapus produk** mengirim tombstone; penerapan lintas perangkat belum teruji.
+- **Hapus produk** mengirim tombstone `deletedAt`.
 - **Kuota dan biaya:** periksa paket/kuota aktual sebelum operasi cloud. Retry
   dapat menambah pemakaian; kapasitas aman satu warung belum dibuktikan.
 

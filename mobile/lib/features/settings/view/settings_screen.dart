@@ -306,7 +306,9 @@ class _SettingsContent extends StatelessWidget {
                 Expanded(
                   child: Text(
                     FirebaseBootstrap.isReady
-                        ? 'Firebase terhubung (${FirebaseBootstrap.storeId}). Sinkronisasi cloud aktif.'
+                        ? (FirebaseBootstrap.storeSyncEnabled
+                              ? 'Firebase terhubung (${session.activeStoreId ?? FirebaseBootstrap.storeId}). Sinkronisasi cloud penuh aktif.'
+                              : 'Akun terhubung ke Firebase Auth. Data toko tersimpan lokal di perangkat.')
                         : (FirebaseBootstrap.enabled
                               ? (FirebaseBootstrap.lastError != null
                                     ? 'Gagal terhubung ke Firebase: ${FirebaseBootstrap.lastError}'
@@ -414,11 +416,23 @@ class _StoreProfileCard extends StatelessWidget {
                 Text(
                   store?.address?.isNotEmpty == true
                       ? store!.address!
-                      : 'Nama dan alamat toko akan tersedia setelah data warung diisi.',
+                      : (store != null
+                            ? 'Alamat toko belum diisi'
+                            : 'Nama dan alamat toko akan tersedia setelah data warung diisi.'),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: AppColors.muted,
                   ),
                 ),
+                if (store != null && session.isCashier) ...[
+                  const SizedBox(height: AppSpacing.xxs),
+                  Text(
+                    'Mengikuti data toko Pemilik',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: AppColors.primaryDark,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

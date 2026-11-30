@@ -64,7 +64,10 @@ abstract final class AppRoutes {
 /// Pembuat rute aplikasi.
 abstract final class AppRouter {
   /// Durasi crossfade antar layar besar.
-  static const Duration crossfadeDuration = Duration(milliseconds: 280);
+  static const Duration crossfadeDuration = Duration(milliseconds: 200);
+
+  /// Durasi standar transisi dorong antar layar agar terasa responsif.
+  static const Duration routeTransitionDuration = Duration(milliseconds: 190);
 
   /// Widget untuk sebuah nama rute.
   static Widget pageFor(String? name) {
@@ -119,9 +122,46 @@ abstract final class AppRouter {
   }
 
   static Route<dynamic> onGenerateRoute(RouteSettings settings) {
-    return MaterialPageRoute<dynamic>(
-      builder: (_) => pageFor(settings.name),
+    return smoothRoute<dynamic>(
+      pageFor(settings.name),
       settings: settings,
+    );
+  }
+
+  /// Rute dorong cepat berbasis fade + slide tipis yang menghormati Reduce Motion.
+  static Route<T> smoothRoute<T>(
+    Widget page, {
+    RouteSettings? settings,
+    bool? reduceMotion,
+  }) {
+    final duration = reduceMotion == true
+        ? Duration.zero
+        : routeTransitionDuration;
+    return PageRouteBuilder<T>(
+      settings: settings,
+      transitionDuration: duration,
+      reverseTransitionDuration: duration,
+      pageBuilder: (_, _, _) => page,
+      transitionsBuilder: (context, animation, _, child) {
+        if (reduceMotion == true || MediaQuery.disableAnimationsOf(context)) {
+          return child;
+        }
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.03, 0),
+              end: Offset.zero,
+            ).animate(curved),
+            child: child,
+          ),
+        );
+      },
     );
   }
 

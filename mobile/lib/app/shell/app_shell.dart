@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/session/app_session.dart';
@@ -31,19 +32,65 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   int _selectedIndex = 0;
-  int _dashboardRevision = 0;
+  final Set<int> _activatedTabs = <int>{0};
+  final Map<int, ScrollController> _tabScrollControllers =
+      <int, ScrollController>{};
+  bool _didPrecacheIcons = false;
+
+  ScrollController _scrollControllerFor(int index) =>
+      _tabScrollControllers.putIfAbsent(index, ScrollController.new);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_didPrecacheIcons) return;
+    _didPrecacheIcons = true;
+    final assetPaths = <String>{
+      for (final destination in ShellDestination.values) destination.assetPath,
+      DashboardShortcut.chatbot.assetPath,
+      DashboardShortcut.statistics.assetPath,
+    };
+    for (final path in assetPaths) {
+      precacheImage(AssetImage(path), context).then((_) {}, onError: (_, _) {});
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final controller in _tabScrollControllers.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
 
   void _selectDestination(int index) {
+    HapticFeedback.selectionClick();
     if (index == _selectedIndex) {
+      final controller = _tabScrollControllers[index];
+      if (controller != null &&
+          controller.hasClients &&
+          controller.offset > 0) {
+        final reduceMotion = MediaQuery.disableAnimationsOf(context);
+        if (reduceMotion) {
+          controller.jumpTo(0);
+        } else {
+          controller.animateTo(
+            0,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      }
       return;
     }
     setState(() {
       _selectedIndex = index;
-      if (index == ShellDestination.floorPlan.index) _dashboardRevision++;
+      _activatedTabs.add(index);
     });
   }
 
   void _selectShortcut(DashboardShortcut shortcut) {
+    HapticFeedback.selectionClick();
     switch (shortcut) {
       case DashboardShortcut.reports:
         Navigator.of(context).pushNamed(AppRoutes.reports);
@@ -62,7 +109,28 @@ class _AppShellState extends State<AppShell> {
 
   void _openScanner() {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const ProductScannerScreen()),
+      AppRouter.smoothRoute<void>(const ProductScannerScreen()),
+    );
+  }
+
+  Widget _buildTabChild(BuildContext context, ShellDestination item) {
+    if (!_activatedTabs.contains(item.index)) {
+      return const SizedBox.shrink();
+    }
+    final active = item.index == _selectedIndex;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return PrimaryScrollController(
+      controller: _scrollControllerFor(item.index),
+      child: RepaintBoundary(
+        child: AnimatedOpacity(
+          opacity: active ? 1 : 0,
+          duration: reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 140),
+          curve: Curves.easeOut,
+          child: _viewFor(item),
+        ),
+      ),
     );
   }
 
@@ -71,7 +139,6 @@ class _AppShellState extends State<AppShell> {
     switch (destination) {
       case ShellDestination.floorPlan:
         return DashboardScreen(
-          key: ValueKey(_dashboardRevision),
           onShortcutSelected: _selectShortcut,
           onStartScan: _openScanner,
         );
@@ -84,7 +151,6 @@ class _AppShellState extends State<AppShell> {
         );
       case ShellDestination.catalog:
         return ProductCatalog(
-          key: ValueKey('catalog-${session.todayTransactionCount}'),
           repository: session.productRepository,
         );
       case ShellDestination.settings:
@@ -135,7 +201,8 @@ class _AppShellState extends State<AppShell> {
           key: AppShell.tabsKey,
           index: _selectedIndex,
           children: [
-            for (final item in ShellDestination.values) _viewFor(item),
+            for (final item in ShellDestination.values)
+              _buildTabChild(context, item),
           ],
         ),
       ),

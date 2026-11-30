@@ -795,6 +795,23 @@ void main() {
     expect(record.createdAt, date);
     expect(record.items.single.subtotal, 200);
   });
+
+  test('scheduleRefresh tidak memblokir pemanggil saat sinkronisasi berjalan', () async {
+    final gate = Completer<CloudSnapshot>();
+    final cloud = CloudReadThrough(
+      database: db,
+      fetch: () => gate.future,
+    );
+    addTearDown(cloud.dispose);
+
+    // Kembali seketika sebelum Future fetch selesai.
+    await cloud.scheduleRefresh().timeout(const Duration(milliseconds: 50));
+    expect(await db.listProducts(), isEmpty);
+
+    gate.complete(snapshot());
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(await db.listProducts(), hasLength(1));
+  });
 }
 
 class _FailingQueue extends InMemorySyncQueue {
