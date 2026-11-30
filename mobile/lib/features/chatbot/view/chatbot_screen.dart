@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../app/routing/app_router.dart';
 import '../../../core/session/app_session.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
@@ -54,8 +55,8 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     final session = _viewModel.session;
     if (session == null) return;
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => AppSessionScope(
+      AppRouter.smoothRoute<void>(
+        AppSessionScope(
           session: session,
           child: Scaffold(
             appBar: AppBar(title: const Text('Kasir')),

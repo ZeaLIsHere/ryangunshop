@@ -1,30 +1,33 @@
 # Alur UI dan status implementasi RyanGunshop
 
-Status: 19 November 2026, acuan kode `a85a159`. Dokumen ini membedakan
-implementasi cloud-first native dari rencana Monitor,
-bukan lagi tahap UI-only. Pemilik fitur katalog/kasir: Blessly Victory Deo Silaban;
-shell, Beranda, dan laporan: Tariq. Pembagian kerja tetap mengikuti `TEAM.md`.
+Status: **30 November 2026**, branch `main` (pembaruan Fullstack Firebase & Optimasi Navigasi/UX). Dokumen ini mencerminkan implementasi penuh saat ini (Firebase Auth, Multi-Toko Firestore, Offline-First Native, Monitor 2.5D, serta transisi cepat). Pemilik fitur katalog/kasir: Blessly Victory Deo Silaban; shell, Beranda, dan laporan: Tariq. Pembagian kerja tetap mengikuti `TEAM.md`.
 
 ## Autentikasi dan Pengelolaan Peran (Owner & Kasir)
 
 1. **Alur Startup & Auth Gate (Splash ➔ Login / Shell):**
-   - Setelah Splash Screen dan Perkenalan Onboarding selesai, sistem memeriksa status login pengguna di `AppSession`:
-     - Jika **belum login**: langsung diarahkan ke layar Login (`/login`). Rute utama `/utama` (`AppShell`) terlindungi sehingga pengguna yang belum terotentikasi tidak dapat mengakses halaman kasir atau dashboard toko.
-     - Jika **sudah login**: langsung diarahkan ke `AppShell` (Dashboard sesuai role) tanpa perlu login ulang (auto-login session restore).
-   - Layar Login (`LoginScreen`): input email dan password dengan validasi format. Menyediakan tautan cepat ke registrasi akun baru.
-   - Layar Register (`RegisterScreen`): pemilih peran antara **Pemilik Toko (Owner)** dan **Kasir**. Form Owner meminta nama toko dan alamat toko; toko dibuat otomatis saat registrasi berhasil. Form Kasir hanya mendaftarkan profil pengguna tanpa toko awal.
+   - `SplashScreen` menjalankan pemulihan autentikasi (`ensureAuthRestored()`) secara paralel dengan animasi pembuka (`1,45` detik saat pertama kali, `850 ms` bila sudah melewati onboarding), lalu crossfade `200 ms`.
+   - Setelah Splash/Onboarding selesai, sistem memeriksa sesi di `AppSession`:
+     - Jika **belum login**: diarahkan ke `/login` (`LoginScreen`). Rute utama `/utama` (`AppShell`) terlindungi guard auth.
+     - Jika **sudah login**: diarahkan langsung ke `AppShell` (Dashboard sesuai peran).
+   - Layar Login (`LoginScreen`) & Register (`RegisterScreen`): terhubung ke **Firebase Authentication** + Firestore `users/{uid}` melalui `FirebaseAuthRepository` saat `FIREBASE_ENABLED=true` (fallback `DriftAuthRepository` saat lokal/offline). Pemilihan peran **Pemilik Toko (Owner)** vs **Kasir** menentukan pembuatan toko otomatis vs pendaftaran akun kasir. Input mendukung navigasi & submit langsung dari keyboard (`onFieldSubmitted`).
 2. **Penampung Kasir Tanpa Toko (`/kasir-menunggu`):**
-   - Kasir yang baru mendaftar atau belum memiliki relasi toko diarahkan ke `CashierPendingInvitationScreen`.
-   - Menampilkan status menunggu undangan dan daftar kartu undangan masuk dari Owner toko, lengkap dengan nama toko, nama pengundang, dan tombol tindakan **Terima** atau **Tolak**.
-   - Ketika kasir menerima undangan, relasi toko aktif diperbarui dan kasir diarahkan ke Beranda operasional kasir.
+   - Kasir yang baru mendaftar atau belum terhubung ke toko diarahkan ke `CashierPendingInvitationScreen`.
+   - Menampilkan kartu undangan masuk dari Firestore `cashier_invitations` lengkap dengan nama toko, pengundang, serta tombol **Terima** atau **Tolak**.
+   - Ketika kasir menerima undangan, `activeStoreId` pada `users/{uid}` dan `stores/{storeId}/members/{uid}` diperbarui sehingga seluruh data katalog, stok, transaksi, dan laporan kasir otomatis mengikuti toko Owner.
 3. **Pengelolaan Kasir Toko oleh Owner (`/kelola-kasir`):**
-   - Diakses melalui menu Pengaturan atau pintasan kelola pada Beranda Owner.
-   - Tab **Kasir Aktif**: daftar kasir yang terhubung dengan toko beserta tanggal bergabung dan tombol "Lepas Kasir" (konfirmasi modal tanpa menghapus akun kasir).
-   - Tab **Undangan Menunggu**: daftar undangan kasir yang berstatus pending dengan opsi "Batalkan Undangan".
-   - Floating Action Button **Undang Kasir**: modal bottom sheet (`InviteCashierSheet`) untuk memasukkan email kasir terdaftar.
-4. **Sesi dan Akses Kontrol:**
-   - Sesi pengguna disimpan secara persisten di database Drift lokal.
-   - Halaman pengelolaan kasir dan aksi kelola toko dibatasi ketat hanya untuk akun bertipe Owner. Kasir tidak dapat mengakses layar manajemen toko.
+   - Diakses melalui menu Pengaturan atau aksi Beranda Owner.
+   - Tab **Kasir Aktif** (`CashierManagementScreen`) dan Tab **Undangan Menunggu** (batal undangan / lepas kasir tanpa menghapus akun).
+   - FAB **Undang Kasir** membuka `InviteCashierSheet`: Owner memasukkan email lalu menekan **"Cek Email Kasir"** (atau aksi Search pada keyboard) yang memanggil `lookupInvitableCashier`. Tombol **"Kirim Undangan"** hanya aktif setelah email terverifikasi sebagai akun Kasir yang valid dan belum tergabung.
+4. **Sesi, Multi-Toko & Akses Kontrol:**
+   - Pada native, pergantian/login toko memanggil `AppDatabase.ensureStoreScope(activeStoreId)` agar cache SQLite antar toko tetap terisolasi.
+   - Halaman pengelolaan kasir, monitor toko, dan aksi kelola produk dikunci hanya untuk Owner, dan dilindungi pula oleh `firebase/firestore.rules`.
+
+## Navigasi Shell & Transisi Layar
+
+- `AppShell` menggunakan `IndexedStack(key: AppShell.tabsKey)` dengan **lazy tab mounting** (tab Kasir, Produk, Pengaturan baru dimuat ketika pertama dikunjungi), `RepaintBoundary`, dan animasi fade ringan `140 ms`.
+- Ketukan ulang pada tab yang sedang aktif memicu gulir halus ke atas (`PrimaryScrollController.animateTo(0)`) beserta umpan balik haptic ringan (`HapticFeedback.selectionClick`).
+- State pencarian, kategori, dan posisi scroll pada `ProductCatalog` dipertahankan meskipun terjadi transaksi checkout baru; pembaruan data berlangsung senyap melalui `dataRevision` tanpa menyalakan spinner penuh jika daftar sudah tampil (*zero-flash refresh*).
+- Seluruh rute dorong memakai `AppRouter.smoothRoute` (`190 ms` fade + subtle slide) dan `PageTransitionsTheme` pada `AppTheme`.
 
 ## Peran dan Beranda
 
@@ -125,50 +128,38 @@ Tidak ada laba historis karena nota belum menyimpan snapshot harga modal.
 ## IyanBoT, cloud, dan web
 
 - IyanBoT/Groq memiliki tool baca dan penyusunan draft. Produk atau penjualan
-  baru disimpan lokal setelah konfirmasi pengguna; kelola produk tetap khusus
+  baru disimpan setelah konfirmasi pengguna; kelola produk tetap khusus
   pemilik, termasuk pemeriksaan ulang saat konfirmasi. Uji API langsung belum
-  terverifikasi dan dijeda atas permintaan pengguna.
-- Firebase native diaktifkan lewat flag build `FIREBASE_ENABLED` dari konfigurasi
-  privat. Outbox SQLite dikuras saat startup, perubahan sesi, serta setiap 15
-  detik selama aplikasi berjalan. Ini bukan layanan latar belakang Android.
-  SDK siap bukan bukti unggah berhasil; produk lama tidak otomatis di-backfill.
-- Baca native memakai `Source.server`, reuse hasil 15 detik, backoff gagal
-  30 detik, timeout 8 detik lalu fallback SQLite. Request native terlambat tidak
-  overlap; hasil terlambat tidak diimpor. Outbox pending dan revisi tulis lokal
-  melindungi perubahan produk/nota. `dataRevision` menyegarkan Beranda, Produk,
-  Statistik, serta laporan. Impor nota tidak menjalankan checkout lagi.
+  dijalankan ulang.
+- Firebase Auth & Firestore aktif pada build `FIREBASE_ENABLED=true` untuk native
+  maupun Web. Pada native, `SyncEngine` menguras outbox SQLite saat startup,
+  perubahan sesi, dan tiap **15 detik** selama aplikasi berjalan; baca native
+  memakai `CloudReadThrough` non-blocking (`scheduleRefresh`, cache server 15 detik,
+  backoff 30 detik, timeout 8 detik lalu fallback SQLite) dengan isolasi data
+  per `activeStoreId` melalui `AppDatabase.ensureStoreScope`.
+- Pada **Web**, katalog dan transaksi memakai `FirestoreProductRepository` serta
+  `FirestoreTransactionRepository` langsung terhadap Firestore per toko (`stores/{storeId}/...`)
+  dilengkapi cache memori TTL **15 detik** yang langsung diinvalidasi saat terjadi
+  perubahan produk/checkout.
 - Full scan dibatasi 10.000 dokumen/koleksi; melampaui batas bukan impor parsial.
-  Snapshot lintas koleksi/halaman tidak atomik dan setiap scan memakai read
-  Firestore. Stok multi-device masih last-write-wins, tidak aman bersamaan.
-- Jalur baca/tulis kode: `stores/{storeId}/products/{productId}` dan
-  `stores/{storeId}/transactions/{transactionId}`. Autentikasi Firestore,
-  keamanan/isolasi tenant, deployment aturan, dan pemulihan cloud belum
-  terverifikasi. Detail: `firebase-setup.md` dan `firestore-schema.md`.
-- Web hanya pratinjau; tidak memakai SQLite, antrean outbox, atau sinkronisasi
-  native atau cloud-first. Denah/panorama adalah arsip; Monitor baru fondasi lokal, UI belum aktif.
+  Stok multi-device masih last-write-wins. Aturan keamanan berada di
+  [firebase/firestore.rules](../../firebase/firestore.rules); detail skema & setup
+  ada pada `firebase-setup.md` dan `firestore-schema.md`.
 - QRIS nyata, cetak thermal, foto koreksi privat, model TFLite, dan rencana
   restok belum menjadi kemampuan produksi terverifikasi.
 
 ## Bukti validasi dan batasnya
 
-Validasi terakhir yang dilaporkan **19 November 2026**: analyzer bersih,
-**240 test Flutter + 12 test Node lulus**, termasuk rekonsiliasi stok legacy.
-Impor berizin sudah create-only dan read-back terverifikasi: 90 dokumen,
-24 produk, 66 nota tunai, 394 unit, Rp3.035.800 untuk 10–24 November 2026
-inklusif (15 hari). Tanggal mendatang termasuk dataset; filter periode tetap
-mengikuti kalender. Data tampil normal, asal hanya metadata internal.
+Validasi terakhir yang dijalankan **30 November 2026**: `flutter analyze --no-pub`
+bersih (0 issue), **305/305 `flutter test` lulus** (`app_shell_test.dart`,
+`cloud_read_through_test.dart`, `auth_ui_test.dart`, `firebase_auth_repository_test.dart`,
+`cashier_invitation_management_test.dart`, `catalog_grid_test.dart`, `dashboard_test.dart`,
+`dashboard_period_test.dart`, `checkout_persistence_test.dart`, `report_export_test.dart`,
+`chatbot_actions_test.dart`, serta suite Monitor/Scanner/Onboarding), serta build Web
+dan Android debug APK dengan `--dart-define-from-file=../.env` sukses.
 
-APK cloud-first belum dibangun/dipasang; baca native dan unggah outbox perangkat
-belum diuji langsung. GET tanpa autentikasi masih HTTP 200: risiko baca publik.
-Tidak ada perubahan rules/auth atau permintaan login/PIN/Anonymous Auth.
-Hasil di atas bukan uji ulang pada tugas dokumentasi, bukan validasi Monitor.
-
-**Riwayat sebelum cloud-first, 15 November 2026:** analyzer bersih dan
-**212 pengujian lulus**. APK saat itu dibangun sekitar
-**51 detik**, dipasang dengan `adb install -r`, dan diluncurkan pada Samsung. Build/install/launch **tidak
-membuktikan UI fisik atau seluruh alur perangkat sudah diperiksa**; verifikasi
-visual, kamera, berbagi, cetak fisik, unggah cloud, dan API langsung tetap perlu
-bukti masing-masing.
+Uji langsung di perangkat Android fisik untuk alur penuh kamera, cetak fisik, live
+Groq, serta deployment/uji emulator rules Firestore tetap perlu diverifikasi di lingkungan target.
 
 Pemeriksaan kode dari `mobile/`:
 
@@ -177,7 +168,5 @@ flutter analyze --no-pub
 flutter test --no-pub --reporter expanded
 ```
 
-Acuan pengujian: `catalog_grid_test.dart`, `dashboard_test.dart`,
-`dashboard_period_test.dart`, `checkout_persistence_test.dart`,
-`report_export_test.dart`, `chatbot_actions_test.dart`, serta pengujian repository
-pada `mobile/test/`. Pengujian widget bukan audit visual Android fisik.
+Acuan pengujian mencakup suite unit/widget pada `mobile/test/`; pengujian widget
+bukan pengganti audit visual Android fisik penuh.

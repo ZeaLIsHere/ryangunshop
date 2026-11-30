@@ -114,15 +114,15 @@ class ReportsViewModel extends ChangeNotifier {
   Future<void> load({ReportScenario? scenario}) async {
     if (_disposed) return;
     final version = ++_loadVersion;
-    dailyRecords = const [];
     final explicitScenario = scenario;
     _scenario = scenario ?? _scenario;
-    _status = ReportsStatus.loading;
-    _records = const <TransactionRecord>[];
-    notifyListeners();
 
     final source = repository;
     if (source != null && explicitScenario == null) {
+      if (_records.isEmpty && dailyRecords.isEmpty) {
+        _status = ReportsStatus.loading;
+        notifyListeners();
+      }
       try {
         final localRecords = await source.listForDay(selectedDay);
         if (_disposed || version != _loadVersion) return;
@@ -150,6 +150,11 @@ class ReportsViewModel extends ChangeNotifier {
       notifyListeners();
       return;
     }
+
+    dailyRecords = const [];
+    _status = ReportsStatus.loading;
+    _records = const <TransactionRecord>[];
+    notifyListeners();
 
     await Future<void>.delayed(loadDelay);
     if (_disposed || version != _loadVersion) {

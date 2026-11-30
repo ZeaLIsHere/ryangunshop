@@ -1,13 +1,16 @@
 # Monitor — Rencana implementasi
 
-Status: **20 November 2026 — Monitor isometrik, editor fullscreen & penempatan produk selesai**.
-Halaman utama Monitor berfokus murni untuk pemantauan stok 2.5D, detail rak, dan alert.
-Halaman khusus `MonitorEditorScreen` menyediakan kanvas fullscreen, pengaturan ukuran toko
-(preset & slider), 4 tipe objek (Rak, Kulkas, Etalase, Meja Kasir), penempatan produk massal,
-kontrol jempol (dock bawah), dan proteksi simpan/batal/konflik.
-Jalur cloud layout ditulis tetapi belum diuji pada server/perangkat nyata.
-Tidak ada dependensi baru/deployment. Browser tanpa SQLite memberi penjelasan,
-bukan penyimpanan sementara yang disamarkan sebagai layout permanen.
+Status: **30 November 2026 — Monitor isometrik 2.5D, editor fullscreen, Quick-Peek, filter restok & isolasi `storeId` multi-toko aktif**.
+Halaman utama Monitor berfokus untuk pemantauan stok 2.5D, detail rak, Quick-Peek Card,
+filter "Sorot Perlu Restok", pencarian spasial produk, dan daftar aksesibel.
+`MonitorEditorScreen` menyediakan kanvas fullscreen, pengaturan ukuran toko (preset & slider),
+4 tipe objek (Rak, Kulkas, Etalase, Meja Kasir), penempatan produk massal per kategori,
+kontrol jempol + feedback haptic, serta proteksi simpan/batal/konflik.
+Pada integrasi fullstack terkini, `MonitorScreen` menggunakan `activeStoreId` toko akun
+yang login (tidak lagi statis `toko-utama`) dan `AppDatabase.ensureStoreScope` menjaga
+layout SQLite tetap terisolasi antartoko. Validasi terbaru (**30 November 2026**):
+`flutter analyze --no-pub` bersih, **305/305 `flutter test` lulus**, serta build Web dan Android debug APK selesai.
+Render fisik Android untuk alur sync multi-perangkat tetap memerlukan uji perangkat langsung.
 
 Fondasi saat ini: `MonitorLayout`/`MonitorFixture`, empat tipe fixture (termasuk Etalase),
 tiga `MonitorTemplate`, validasi grid dan JSON, `MonitorLayoutRepository`, tabel Drift
@@ -45,7 +48,8 @@ Keputusan yang sudah disetujui:
 - Satu lokasi utama per produk. Produk tanpa penempatan tetap bisa dijual.
 - Rak, kulkas, dan meja kasir sebagai jenis objek awal. Meja kasir hanya penanda
   ruang pada versi pertama; produk ditempatkan pada rak/kulkas.
-- Tanpa login/PIN baru. Peran Pengaturan adalah mode aplikasi, bukan keamanan cloud.
+- Hak akses Monitor dikunci khusus Pemilik mengikuti autentikasi akun (`users/{uid}`)
+  serta aturan `firebase/firestore.rules`.
 
 ## 2. Mengapa template + editor sederhana
 

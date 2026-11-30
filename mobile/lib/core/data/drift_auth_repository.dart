@@ -11,7 +11,7 @@ import 'app_database.dart';
 import 'auth_repository.dart';
 
 /// Implementasi AuthRepository berbasis SQLite/Drift.
-class DriftAuthRepository implements AuthRepository {
+class DriftAuthRepository implements LocalAuthStore {
   DriftAuthRepository(this.database);
 
   final AppDatabase database;
@@ -235,7 +235,136 @@ class DriftAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<CashierInvitation> createInvitation({
+  Future<void> cacheAuthenticatedSession(
+    UserAccount user, {
+    StoreInfo? store,
+  }) async {
+    final now = DateTime.now().toIso8601String();
+
+    await database.transaction(() async {
+      if (store != null) {
+        await database.customInsert(
+          'INSERT OR REPLACE INTO app_stores (id, name, owner_id, address, created_at) '
+          'VALUES (?, ?, ?, ?, ?)',
+          variables: [
+            Variable.withString(store.id),
+            Variable.withString(store.name),
+            Variable.withString(store.ownerId),
+            Variable.withString(store.address ?? ''),
+            Variable.withString(store.createdAt.toIso8601String()),
+          ],
+        );
+      }
+
+      await _upsertUserRow(user);
+
+      await database.customStatement(
+        'INSERT OR REPLACE INTO app_active_sessions (id, user_id, logged_in_at) VALUES (1, ?, ?)',
+        [user.id, now],
+      );
+    });
+  }
+
+  @override
+  Future<void> upsertCachedUser(UserAccount user) async {
+    await database.transaction(() => _upsertUserRow(user));
+  }
+
+  Future<void> _upsertUserRow(UserAccount user) async {
+    final cleanEmail = user.email.trim().toLowerCase();
+    final conflictingRows = await database.customSelect(
+      'SELECT id, active_store_id FROM app_users WHERE LOWER(email) = ? AND id != ?',
+      variables: [Variable.withString(cleanEmail), Variable.withString(user.id)],
+    ).get();
+
+    var resolvedStoreId = user.activeStoreId;
+    for (final oldRow in conflictingRows) {
+      final oldId = oldRow.read<String>('id');
+      resolvedStoreId ??= oldRow.readNullable<String>('active_store_id');
+      await database.customStatement(
+        'UPDATE app_stores SET owner_id = ? WHERE owner_id = ?',
+        [user.id, oldId],
+      );
+      await database.customStatement(
+        'UPDATE app_store_memberships SET user_id = ? WHERE user_id = ?',
+        [user.id, oldId],
+      );
+    }
+
+    await database.customStatement(
+      'DELETE FROM app_users WHERE LOWER(email) = ? AND id != ?',
+      [cleanEmail, user.id],
+    );
+    await database.customInsert(
+      'INSERT OR REPLACE INTO app_users '
+      '(id, email, name, password_hash, salt, role, active_store_id, created_at) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      variables: [
+        Variable.withString(user.id),
+        Variable.withString(cleanEmail),
+        Variable.withString(user.name),
+        Variable.withString('firebase-auth'),
+        Variable.withString('firebase-auth'),
+        Variable.withString(user.role == UserRole.cashier ? 'cashier' : 'owner'),
+        resolvedStoreId == null
+            ? const Variable<String>(null)
+            : Variable.withString(resolvedStoreId),
+        Variable.withString(user.createdAt.toIso8601String()),
+      ],
+    );
+  }
+
+  @override
+  Future<UserAccount?> getCachedUserById(String userId) async {
+    final userRow = await database.customSelect(
+      'SELECT * FROM app_users WHERE id = ?',
+      variables: [Variable.withString(userId)],
+    ).getSingleOrNull();
+
+    if (userRow == null) return null;
+
+    return UserAccount(
+      id: userRow.read<String>('id'),
+      name: userRow.read<String>('name'),
+      email: userRow.read<String>('email'),
+      role: userRow.read<String>('role') == 'cashier'
+          ? UserRole.cashier
+          : UserRole.owner,
+      activeStoreId: userRow.readNullable<String>('active_store_id'),
+      createdAt: DateTime.parse(userRow.read<String>('created_at')),
+    );
+  }
+
+  @override
+  Future<StoreInfo?> getStoreByOwnerId(String ownerId) async {
+    final row = await database.customSelect(
+      'SELECT * FROM app_stores WHERE owner_id = ? ORDER BY created_at ASC LIMIT 1',
+      variables: [Variable.withString(ownerId)],
+    ).getSingleOrNull();
+
+    if (row == null) return null;
+
+    return StoreInfo(
+      id: row.read<String>('id'),
+      name: row.read<String>('name'),
+      ownerId: row.read<String>('owner_id'),
+      address: row.readNullable<String>('address'),
+      createdAt: DateTime.parse(row.read<String>('created_at')),
+    );
+  }
+
+  @override
+  Future<String?> getActiveMembershipStoreId(String userId) async {
+    final row = await database.customSelect(
+      'SELECT store_id FROM app_store_memberships '
+      'WHERE user_id = ? AND is_active = 1 ORDER BY joined_at DESC LIMIT 1',
+      variables: [Variable.withString(userId)],
+    ).getSingleOrNull();
+    return row?.read<String>('store_id');
+  }
+
+  @override
+  Future<UserAccount> lookupInvitableCashier({
     required String storeId,
     required String cashierEmail,
   }) async {
@@ -251,8 +380,16 @@ class DriftAuthRepository implements AuthRepository {
       variables: [Variable.withString(cleanEmail)],
     ).getSingleOrNull();
 
-    if (targetUserRow != null && targetUserRow.read<String>('role') == 'owner') {
-      throw const AuthException('Tidak dapat mengundang akun Pemilik sebagai kasir.');
+    if (targetUserRow == null) {
+      throw const AuthException(
+        'Akun kasir dengan email tersebut tidak ditemukan.',
+      );
+    }
+
+    if (targetUserRow.read<String>('role') == 'owner') {
+      throw const AuthException(
+        'Tidak dapat mengundang akun Pemilik sebagai kasir.',
+      );
     }
 
     final activeMember = await database.customSelect(
@@ -263,7 +400,9 @@ class DriftAuthRepository implements AuthRepository {
     ).getSingleOrNull();
 
     if (activeMember != null) {
-      throw const AuthException('Kasir sudah menjadi anggota aktif di toko ini.');
+      throw const AuthException(
+        'Kasir sudah menjadi anggota aktif di toko ini.',
+      );
     }
 
     final pendingInv = await database.customSelect(
@@ -276,8 +415,32 @@ class DriftAuthRepository implements AuthRepository {
     ).getSingleOrNull();
 
     if (pendingInv != null) {
-      throw const AuthException('Undangan aktif untuk kasir ini sudah dikirimkan.');
+      throw const AuthException(
+        'Undangan aktif untuk kasir ini sudah dikirimkan.',
+      );
     }
+
+    return UserAccount(
+      id: targetUserRow.read<String>('id'),
+      name: targetUserRow.read<String>('name'),
+      email: targetUserRow.read<String>('email'),
+      role: UserRole.cashier,
+      activeStoreId: targetUserRow.readNullable<String>('active_store_id'),
+      createdAt: DateTime.parse(targetUserRow.read<String>('created_at')),
+    );
+  }
+
+  @override
+  Future<CashierInvitation> createInvitation({
+    required String storeId,
+    required String cashierEmail,
+  }) async {
+    final cleanEmail = cashierEmail.trim().toLowerCase();
+    await lookupInvitableCashier(
+      storeId: storeId,
+      cashierEmail: cleanEmail,
+    );
+    final store = (await getStore(storeId))!;
 
     final ownerRow = await database.customSelect(
       'SELECT email FROM app_users WHERE id = ?',

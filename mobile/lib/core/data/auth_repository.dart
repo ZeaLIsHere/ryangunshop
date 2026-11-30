@@ -45,6 +45,13 @@ abstract class AuthRepository {
   /// Mengambil informasi toko berdasarkan ID.
   Future<StoreInfo?> getStore(String storeId);
 
+  /// Memeriksa apakah terdapat akun kasir terdaftar dengan [cashierEmail]
+  /// yang valid untuk diundang ke toko [storeId].
+  Future<UserAccount> lookupInvitableCashier({
+    required String storeId,
+    required String cashierEmail,
+  });
+
   /// Membuat dan mengirimkan undangan kasir ke email tujuan.
   Future<CashierInvitation> createInvitation({
     required String storeId,
@@ -77,4 +84,21 @@ abstract class AuthRepository {
     required String storeId,
     required String memberUserId,
   });
+}
+
+/// Kontrak penyimpanan akun dan data toko lokal untuk cache offline maupun
+/// penyimpanan data toko sementara di perangkat.
+abstract class LocalAuthStore implements AuthRepository {
+  Future<void> cacheAuthenticatedSession(
+    UserAccount user, {
+    StoreInfo? store,
+  });
+
+  Future<void> upsertCachedUser(UserAccount user);
+
+  Future<UserAccount?> getCachedUserById(String userId);
+
+  Future<StoreInfo?> getStoreByOwnerId(String ownerId);
+
+  Future<String?> getActiveMembershipStoreId(String userId);
 }

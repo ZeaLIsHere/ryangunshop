@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../app/routing/app_router.dart';
 import '../../../core/format/rupiah.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
@@ -117,8 +118,8 @@ class _PaymentSheetState extends State<PaymentSheet> {
     widget.onPaymentCompleted?.call();
     navigator.pop();
     navigator.push(
-      MaterialPageRoute<void>(
-        builder: (_) => PaymentSuccessScreen(
+      AppRouter.smoothRoute<void>(
+        PaymentSuccessScreen(
           totalAmount: widget.totalAmount,
           method: PaymentMethod.cash,
           items: items,

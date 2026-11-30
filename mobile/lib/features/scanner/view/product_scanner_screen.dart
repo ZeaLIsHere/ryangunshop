@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../app/routing/app_router.dart';
 import '../../../core/session/app_session.dart';
 
 import '../../../core/theme/app_colors.dart';
@@ -117,8 +118,8 @@ class _ProductScannerScreenState extends State<ProductScannerScreen>
   Future<void> _manualSearch() async {
     await _withoutCamera(() async {
       final product = await Navigator.of(context).push<CatalogProduct>(
-        MaterialPageRoute(
-          builder: (_) => ManualProductSearchScreen(viewModel: _model!),
+        AppRouter.smoothRoute(
+          ManualProductSearchScreen(viewModel: _model!),
         ),
       );
       if (mounted && product != null) _model!.selectManualProduct(product);
@@ -134,8 +135,8 @@ class _ProductScannerScreenState extends State<ProductScannerScreen>
         final products = await _model!.loadProducts();
         if (!mounted || !session.role.canManageProducts) return null;
         final draft = await Navigator.of(context).push<CatalogProduct>(
-          MaterialPageRoute(
-            builder: (_) => ProductFormScreen(
+          AppRouter.smoothRoute(
+            ProductFormScreen(
               initialBarcode: _model!.code,
               existingProducts: products,
               isLocal: true,
@@ -196,7 +197,7 @@ class _ProductScannerScreenState extends State<ProductScannerScreen>
   Future<void> _checkout() async {
     await _withoutCamera(
       () => Navigator.of(context).push<void>(
-        MaterialPageRoute(builder: (_) => const CartCheckoutScreen()),
+        AppRouter.smoothRoute(const CartCheckoutScreen()),
       ),
     );
   }

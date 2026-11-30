@@ -241,6 +241,42 @@ void main() {
     expect(find.text('Layar tidak ditemukan'), findsOneWidget);
     expect(find.text('Kembali ke beranda'), findsOneWidget);
   });
+
+  testWidgets('tab dimuat malas dan pencarian katalog bertahan setelah checkout', (
+    tester,
+  ) async {
+    _usePhoneViewport(tester);
+    final session = AppSession();
+    addTearDown(session.dispose);
+    await tester.pumpWidget(
+      AppSessionScope(
+        session: session,
+        child: MaterialApp(theme: AppTheme.light(), home: const AppShell()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Sebelum dikunjungi, tab Katalog dan Kasir belum dimuat.
+    expect(find.byType(ProductCatalog, skipOffstage: false), findsNothing);
+    expect(find.byType(CartCheckoutScreen, skipOffstage: false), findsNothing);
+
+    await tester.tap(find.text(ShellDestination.catalog.label));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProductCatalog), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, 'Beras');
+    await tester.pump();
+
+    // Simulasi transaksi baru menaikkan todayTransactionCount tanpa mereset katalog.
+    session.recordTransaction(
+      totalAmount: 15000,
+      items: const [],
+      paymentMethod: 'cash',
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(TextField, 'Beras'), findsOneWidget);
+  });
 }
 
 Widget _host(Widget child) {

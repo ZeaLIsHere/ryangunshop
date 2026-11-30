@@ -10,9 +10,9 @@ kejelasan transaksi, stok, dan analitik di perangkat Android. Denah/panorama
 adalah arsip, bukan navigasi utama. Monitor adalah rencana halaman baru pemilik,
 bukan pengaktifan kembali arsip.
 
-**Status 19 November 2026, acuan kode `a85a159`:** identitas Violet Commerce POS tetap dikunci.
-Dokumen ini membedakan aturan visual dari kemampuan terpasang; bukan bukti
-seluruh UI fisik atau alur perangkat Android sudah diverifikasi.
+**Status 30 November 2026 (branch `main`):** identitas Violet Commerce POS tetap dikunci.
+Dokumen ini menetapkan token visual dan prinsip interaksi aplikasi saat ini (Firebase
+Auth multi-peran, fullstack cloud + offline-first, Monitor 2.5D, serta transisi cepat).
 
 Bahasa desain berakar pada *soft modernism* dan kejelasan fungsional operasional:
 - **Tonal Canvas Violet yang Bersih:** Lapisan kanvas bernuansa lembut (`#FAF8FE` / `#F8F9FF`)
@@ -205,52 +205,36 @@ layout sudah tersedia. Tidak mengubah referensi `contoh-desain/` atau skills.
   30 detik, dan timeout 8 detik dengan fallback SQLite. Guard outbox melindungi
   perubahan tertunda; `dataRevision` memperbarui Beranda, Produk, Statistik, dan
   laporan. Web hanya pratinjau lokal tanpa SQLite, queue, atau cloud-first native.
-- **Peran:** Pengaturan memilih pemilik/kasir tanpa login/PIN. Guard produk
-  diperiksa ulang saat simpan; bukan batas keamanan autentikasi atau isolasi tenant.
+- **Peran & Autentikasi:** Pemilih peran demo di Pengaturan sudah dihapus. Hak akses
+  Pemilik dan Kasir mengikuti autentikasi akun (`FirebaseAuthRepository` / `DriftAuthRepository`),
+  diperiksa ulang oleh UI serta aturan Firestore.
 - **IyanBoT:** Groq membaca dan menyiapkan draft. Penyimpanan produk/penjualan
-  lokal memerlukan konfirmasi pengguna; produk khusus pemilik. API langsung
-  belum terverifikasi dan dijeda atas permintaan pengguna.
+  memerlukan konfirmasi pengguna; produk khusus pemilik. API langsung
+  belum dijalankan ulang.
 - **Aksesibilitas:** Target sentuh minimal 48×48 dp, kontras WCAG 2.1 minimal 4.5:1 untuk teks inti, dan
   makna status selalu disampaikan lewat kombinasi ikon, teks, dan warna.
-- **Motion Efisien:** Transisi halus 120–200 ms dengan kurva eased (*cubic-bezier(0.22, 1, 0.36, 1)*).
-  Menghormati preferensi *reduced motion*. Splash memakai signature motion sekitar
-  1,45 detik dengan crossfade 280 ms; `disableAnimations` menghasilkan transisi
-  instan. Onboarding menyediakan reduced motion.
+- **Motion Efisien:** Transisi tab `AppShell` memakai fade **140 ms** (`lazy mounting`),
+  rute dorong `AppRouter.smoothRoute` **190 ms**, crossfade **200 ms** dengan kurva
+  `Curves.easeOutCubic`, menghormati `disableAnimationsOf`. Splash memakai signature
+  motion 1,45 detik (atau **850 ms** pasca-onboarding, paralel dengan `ensureAuthRestored()`).
+  Onboarding menyediakan reduced motion.
 
 ## Batas integrasi dan bukti validasi
 
-Firebase diaktifkan melalui `FIREBASE_ENABLED` dari konfigurasi build privat.
-SDK siap bukan bukti unggah berhasil. Jalur produk dan nota berada di
-`stores/{storeId}/products/{productId}` dan
-`stores/{storeId}/transactions/{transactionId}`. Impor berizin pada 19 November
-2026 sudah create-only dan read-back terverifikasi: 90 dokumen, 24 produk,
-66 nota tunai, 394 unit, Rp3.035.800, 6–20 November 2026 inklusif (15 hari sampai hari ini).
-Asal data tetap metadata internal, tanpa label visual.
-
-APK cloud-first belum dibangun/dipasang; baca native langsung dan pengurasan
-outbox perangkat belum terverifikasi. GET tanpa autentikasi masih HTTP 200:
-risiko baca publik belum ditutup. Tidak ada perubahan rules/auth atau permintaan
-login/PIN/Anonymous Auth. Stok lintas perangkat masih last-write-wins, tidak
-aman untuk penjualan bersamaan. Snapshot lintas koleksi/halaman tidak atomik;
-full scan dibatasi 10.000 dokumen/koleksi dan tetap memakai read Firestore.
-Keamanan tenant dan pemulihan perangkat baru belum terverifikasi.
-Konfigurasi privat tidak dibaca atau disalin untuk dokumentasi. `--dart-define`
-bukan penyimpanan rahasia aman dalam APK.
+Firebase diaktifkan melalui `FIREBASE_ENABLED` dari konfigurasi build `.env` untuk
+native maupun Web (`stores/{storeId}/products`, `transactions`, `layouts`, serta
+`users`, `stores/members`, dan `cashier_invitations`). Native berjalan offline-first
+dengan SWR (`CloudReadThrough.scheduleRefresh()`) dan SQLite terisolasi per toko
+(`AppDatabase.ensureStoreScope`), sedangkan Web memakai cache memori TTL 15 detik.
+`firebase/firestore.rules` mewajibkan `request.auth != null` dan keanggotaan toko.
+Stok lintas perangkat masih last-write-wins dan uji fisik perangkat penuh tetap diperlukan.
 
 QRIS nyata, cetak thermal fisik, foto koreksi privat, model TFLite, dan rencana
 restok belum menjadi kemampuan produksi terverifikasi.
 
-Validasi terakhir yang dilaporkan **19 November 2026**: analyzer bersih,
-**240 test Flutter + 12 test Node lulus**, termasuk rekonsiliasi stok outbox lama.
-Bukan eksekusi ulang pada tugas dokumentasi; bukan bukti UI Monitor atau baca
-native langsung sudah berjalan.
-
-**Riwayat 15 November 2026, sebelum cloud-first:** analyzer bersih,
-**212 pengujian lulus**, APK dibangun sekitar **51 detik**, dipasang dengan
-`adb install -r`, dan diluncurkan pada Samsung. Bukan hasil uji ulang tugas
-ini. Build/install/launch tidak membuktikan pemeriksaan visual Android fisik
-atau seluruh alur perangkat; audit aksesibilitas penuh juga belum terverifikasi.
-Rujukan batas pengujian: `docs/a11y.md` dan `docs/ui-flow.md`.
+Validasi terakhir yang dijalankan **30 November 2026**: `flutter analyze --no-pub`
+bersih, **305/305 `flutter test` lulus**, serta build Web dan Android debug APK
+(`--dart-define-from-file=../.env`) sukses. Rujukan batas pengujian: `docs/a11y.md` dan `docs/ui-flow.md`.
 
 ## Alur kerja aset merek
 

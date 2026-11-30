@@ -118,5 +118,117 @@ void main() {
       expect(find.text('Undangan'), findsOneWidget);
       expect(find.text('Undang Kasir'), findsOneWidget);
     });
+
+    testWidgets(
+      'InviteCashierSheet mewajibkan pengecekan email kasir sebelum tombol kirim aktif',
+      (tester) async {
+        // Daftarkan calon kasir terlebih dahulu, lalu login sebagai Pemilik.
+        await authRepo.registerCashier(
+          name: 'Siti Kasir',
+          email: 'siti@kasir.com',
+          password: 'password123',
+        );
+        await authRepo.logout();
+
+        await session.registerOwner(
+          name: 'Pak Bos',
+          email: 'bos_cek@test.com',
+          password: 'password123',
+          storeName: 'Toko Verifikasi',
+        );
+
+        await tester.pumpWidget(createTestApp(const CashierManagementScreen()));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Undang Kasir'));
+        await tester.pumpAndSettle();
+
+        // Tombol Kirim Undangan belum aktif sebelum email dicek.
+        FilledButton sendButton() => tester.widget<FilledButton>(
+          find.widgetWithText(FilledButton, 'Kirim Undangan'),
+        );
+        expect(sendButton().onPressed, isNull);
+
+        // Cek email yang belum terdaftar -> muncul pesan error, tombol tetap nonaktif.
+        await tester.enterText(
+          find.byType(TextFormField),
+          'tidakada@kasir.com',
+        );
+        await tester.tap(find.text('Cek Email Kasir'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Akun kasir dengan email tersebut tidak ditemukan.'),
+          findsOneWidget,
+        );
+        expect(sendButton().onPressed, isNull);
+
+        // Cek email kasir yang terdaftar -> tampil info kasir, tombol menjadi aktif.
+        await tester.enterText(find.byType(TextFormField), 'siti@kasir.com');
+        await tester.pump();
+        expect(sendButton().onPressed, isNull);
+
+        await tester.tap(find.text('Cek Email Kasir'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Siti Kasir'), findsOneWidget);
+        expect(
+          find.text('siti@kasir.com • Akun Kasir ditemukan'),
+          findsOneWidget,
+        );
+        expect(sendButton().onPressed, isNotNull);
+
+        // Jika email diubah kembali setelah pengecekan, tombol kembali nonaktif.
+        await tester.enterText(find.byType(TextFormField), 'siti2@kasir.com');
+        await tester.pump();
+        expect(find.text('Siti Kasir'), findsNothing);
+        expect(sendButton().onPressed, isNull);
+
+        // Cek ulang email yang benar dan kirim undangan.
+        await tester.enterText(find.byType(TextFormField), 'siti@kasir.com');
+        await tester.tap(find.text('Cek Email Kasir'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Kirim Undangan'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Undang Kasir Baru'), findsNothing);
+        expect(
+          find.text('Undangan berhasil dikirim ke siti@kasir.com'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'menekan tombol search pada keyboard di InviteCashierSheet langsung mengecek email kasir',
+      (tester) async {
+        await authRepo.registerCashier(
+          name: 'Siti Kasir',
+          email: 'siti2@kasir.com',
+          password: 'password123',
+        );
+        await authRepo.logout();
+
+        await session.registerOwner(
+          name: 'Owner Test',
+          email: 'owner2@toko.com',
+          password: 'password123',
+          storeName: 'Toko Jaya',
+        );
+
+        await tester.pumpWidget(createTestApp(const CashierManagementScreen()));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Undang Kasir'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextFormField), 'siti2@kasir.com');
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Siti Kasir'), findsOneWidget);
+      },
+    );
   });
 }

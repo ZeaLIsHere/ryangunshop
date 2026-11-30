@@ -4,6 +4,7 @@ import '../../../core/data/auth_repository.dart';
 import '../../../core/session/app_session.dart';
 import '../../auth/model/cashier_invitation.dart';
 import '../../auth/model/store_member.dart';
+import '../../auth/model/user_account.dart';
 
 class CashierManagementViewModel extends ChangeNotifier {
   CashierManagementViewModel({required this.session});
@@ -49,6 +50,18 @@ class CashierManagementViewModel extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
     }
+  }
+
+  /// Memeriksa apakah email kasir terdaftar dan valid untuk diundang ke toko ini.
+  Future<UserAccount> checkCashierEmail(String email) {
+    final sId = storeId;
+    if (sId == null) {
+      throw const AuthException('Toko aktif tidak ditemukan.');
+    }
+    return session.authRepository.lookupInvitableCashier(
+      storeId: sId,
+      cashierEmail: email.trim(),
+    );
   }
 
   Future<bool> inviteCashier(String email) async {

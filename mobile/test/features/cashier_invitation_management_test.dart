@@ -156,6 +156,31 @@ void main() {
       );
     });
 
+    test('Mengundang email yang belum terdaftar sebagai kasir ditolak', () async {
+      final owner = await authRepo.registerOwner(
+        name: 'Owner',
+        email: 'owner_unreg@test.com',
+        password: 'password123',
+        storeName: 'Toko Cek Email',
+      );
+
+      expect(
+        () => authRepo.lookupInvitableCashier(
+          storeId: owner.activeStoreId!,
+          cashierEmail: 'belumdaftar@test.com',
+        ),
+        throwsA(isA<AuthException>()),
+      );
+
+      expect(
+        () => authRepo.createInvitation(
+          storeId: owner.activeStoreId!,
+          cashierEmail: 'belumdaftar@test.com',
+        ),
+        throwsA(isA<AuthException>()),
+      );
+    });
+
     test('Owner tidak dapat mengundang akun Owner lain sebagai kasir', () async {
       final owner1 = await authRepo.registerOwner(
         name: 'Owner 1',

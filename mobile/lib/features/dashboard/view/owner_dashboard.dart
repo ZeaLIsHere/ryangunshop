@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../app/routing/app_router.dart';
 import '../../../core/data/product_record.dart';
 import '../../../core/data/transaction_repository.dart' as db;
 import '../../../core/format/rupiah.dart';
@@ -97,8 +98,8 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       final products = await session.productRepository.listProducts();
       if (!mounted || !_owner) return;
       pending = await Navigator.of(context).push<CatalogProduct>(
-        MaterialPageRoute(
-          builder: (_) => ProductFormScreen(
+        AppRouter.smoothRoute(
+          ProductFormScreen(
             isLocal: true,
             existingProducts: products.map(CatalogProduct.fromRecord).toList(),
           ),
@@ -152,8 +153,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
 
   Future<void> _openManagement(Widget page) async {
     if (!_owner) return;
-    await Navigator.of(context)
-        .push<void>(MaterialPageRoute(builder: (_) => page));
+    await Navigator.of(context).push<void>(AppRouter.smoothRoute(page));
     if (mounted) _reload();
   }
 

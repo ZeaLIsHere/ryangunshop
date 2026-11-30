@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../app/routing/app_router.dart';
 import '../../../core/data/transaction_repository.dart' as db;
 import '../../../core/format/rupiah.dart';
 import '../../../core/session/app_session.dart';
@@ -578,21 +579,22 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   void _openReceipt(db.TransactionRecord record) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => Scaffold(
-          appBar: AppBar(title: const Text('Detail nota')),
-          body: SafeArea(
-            child: ListView(
-              padding: const EdgeInsets.all(AppSpacing.screen),
-              children: [
-                Text(
-                  record.id,
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-                Text(
-                  '${_date(record.createdAt.toLocal())} · '
-                  '${TimeOfDay.fromDateTime(record.createdAt.toLocal()).format(context)}',
-                ),
+      AppRouter.smoothRoute<void>(
+        Builder(
+          builder: (context) => Scaffold(
+            appBar: AppBar(title: const Text('Detail nota')),
+            body: SafeArea(
+              child: ListView(
+                padding: const EdgeInsets.all(AppSpacing.screen),
+                children: [
+                  Text(
+                    record.id,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  Text(
+                    '${_date(record.createdAt.toLocal())} · '
+                    '${TimeOfDay.fromDateTime(record.createdAt.toLocal()).format(context)}',
+                  ),
                 Text(reportPaymentLabel(record.paymentMethod)),
                 const Text(
                   'Snapshot barang saat transaksi · tersimpan di perangkat',
@@ -619,7 +621,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   _amount('Uang diterima', formatRupiah(record.cashReceived!)),
                 if (record.changeAmount != null)
                   _amount('Kembalian', formatRupiah(record.changeAmount!)),
-              ],
+                ],
+              ),
             ),
           ),
         ),

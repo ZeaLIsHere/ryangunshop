@@ -1,30 +1,40 @@
 # RyanGunshop — Konteks Produk
 
-Status berjalan: **19 November 2026**, branch `feat/ui-shell-owner-barcode`.
-Basis kode terakhir dipush: `a85a159`.
+Status berjalan: **30 November 2026**, branch `main` (basis integrasi `162d3da` + pembaruan Fullstack Firebase & Optimasi Navigasi/UX).
 
 ## Produk dan pengguna
 
 RyanGunshop adalah aplikasi kasir dan pengelolaan warung berbasis Flutter/Dart
-untuk Android 8.0 ke atas (API 26). Pembacaan native bersifat cloud-first melalui
-`CloudReadThrough`; SQLite/Drift menyimpan cache, produk, stok, draft keranjang,
-nota tunai, dan outbox agar operasi lokal tetap tersedia saat offline. Database
-lokal baru dimulai kosong dan dapat diisi dari cloud; web tetap pratinjau lokal.
-Data presentasi yang diimpor memakai alur repository biasa, bukan pengganti error.
+untuk Android 8.0 ke atas (API 26) serta build Web terhubung Firebase.
+Pada mode fullstack (`FIREBASE_ENABLED=true`):
+- **Autentikasi & Multi-Toko:** akun Pemilik (Owner) dan Kasir dikelola lewat
+  **Firebase Authentication** + Cloud Firestore (`users`, `stores`, `members`,
+  `cashier_invitations`), dengan fallback lokal SQLite/Drift saat `FIREBASE_ENABLED=false`.
+- **Native:** pembacaan memakai `CloudReadThrough` non-blocking (SWR) dan outbox
+  ke Firestore per `activeStoreId`, dengan SQLite/Drift skema v8 terisolasi per toko
+  melalui `AppDatabase.ensureStoreScope` agar transaksi tetap berjalan saat offline.
+- **Web:** menggunakan `FirestoreProductRepository` dan `FirestoreTransactionRepository`
+  secara langsung terhadap Firestore per toko (dengan cache TTL 15 detik per sesi).
 
-- **Pemilik:** mengelola produk, stok, barcode/label, laporan, serta analitik.
-- **Kasir:** mencari atau memindai produk, mengatur keranjang, menerima tunai,
-  dan melihat nota.
+- **Pemilik (Owner):** mendaftar beserta data toko, mengelola produk, stok,
+  barcode/label, undangan & anggota kasir, monitor 2.5D, laporan, serta analitik.
+- **Kasir:** mendaftar sebagai akun kasir, menerima undangan Owner untuk terhubung
+  ke toko (data toko otomatis mengikuti Owner), mencari/memindai produk, mengatur
+  keranjang, menerima tunai, dan melihat riwayat nota.
 
-Peran dipilih lewat Pengaturan tanpa login atau PIN. Batas aksi pemilik sudah
-ada di UI dan jalur simpan, tetapi pemilihan peran bukan autentikasi atau
-jaminan keamanan. Denah dan panorama 360 disimpan sebagai arsip fitur, bukan
-pengalaman utama POS.
+Pemilih peran demo di Pengaturan sudah dihapus; seluruh kontrol akses mengikuti
+peran akun terautentikasi dan diverifikasi ulang oleh UI maupun `firebase/firestore.rules`.
+Denah dan panorama 360 tetap disimpan sebagai arsip fitur, bukan pengalaman utama POS.
 
 ## Pengalaman inti saat ini
 
-1. **Pembuka dan orientasi.** Splash bermotion sekitar 1,45 detik, crossfade
-   280 ms, onboarding tiga halaman, serta dukungan reduced motion.
+1. **Pembuka, orientasi, dan navigasi.** `SplashScreen` memakai signature motion
+   1,45 detik pada pembukaan pertama atau **850 ms** setelah onboarding dilihat
+   (paralel dengan pemulihan sesi `ensureAuthRestored()`), `crossfadeDuration` **200 ms**,
+   transisi rute dorong mulus `AppRouter.smoothRoute` (**190 ms**), dukungan
+   `disableAnimations`, onboarding tiga halaman, serta `AppShell` dengan *lazy tab
+   mounting*, preservasi posisi/pencarian katalog lintas transaksi, haptic ringan,
+   dan scroll-to-top saat tab aktif ditekan ulang.
 2. **Beranda kasir.** Hero Omzet harian asli, laporan harian, empat bento
    Pindai Barcode/Buka Kasir/Stok/Riwayat Nota, dan transaksi terbaru.
 3. **Beranda pemilik.** Penjualan Bersih, jumlah nota, rata-rata, grafik harian kurva halus (*Smooth Area Line Chart* bergradien violet interaktif dengan scrubbing tanggal dan kurva adaptif), Status Stok, **Bento Aksi Kelola** (kartu unggulan Monitor Toko 3D isometrik + 4 action pods), produk terlaris, nota periode.
@@ -85,41 +95,35 @@ Detail status/batas mengikuti rencana kanonis.
   bukan mengaktifkan kembali layar data contoh. Usulan pembagian tugas ada di
   `TEAM.md`; belum menetapkan kepemilikan permanen.
 
-## Cloud dan batas keamanan
+## Cloud, fullstack, dan batas keamanan
 
-Firebase native sudah dikonfigurasi dan diaktifkan lewat `FIREBASE_ENABLED` pada
-build yang memakai konfigurasi privat. Outbox SQLite menampung perubahan produk
-dan transaksi yang dicatat saat jalur sinkronisasi aktif. Pengurasan dijalankan
-saat startup, perubahan sesi, serta berkala 15 detik selama aplikasi berjalan;
-bukan layanan latar belakang Android.
+Firebase aktif pada native maupun Web lewat `FIREBASE_ENABLED` dan konfigurasi
+build `.env` (`--dart-define-from-file=../.env`):
+- **Autentikasi & Multi-Toko:** `FirebaseAuthRepository` menghubungkan akun
+  Pemilik dan Kasir ke Firebase Authentication serta koleksi Firestore `users/{uid}`,
+  `stores/{storeId}`, `stores/{storeId}/members/{uid}`, dan `cashier_invitations`.
+  Setiap akun mengakses `storeId` toko masing-masing (kasir mengikuti toko Owner
+  pengundang), dengan fallback `DriftAuthRepository` ketika Firebase dimatikan.
+- **Native Offline-First & SWR:** `CloudReadThrough` berjalan non-blocking (*Stale-While-Revalidate*)
+  saat `nonBlockingCloudRead: true`, cache hasil server **15 detik**, backoff
+  **30 detik**, timeout **8 detik** dengan fallback SQLite/Drift skema v8 yang
+  diisolasi per toko melalui `AppDatabase.ensureStoreScope`. Outbox SQLite dikuras
+  saat startup, perubahan sesi, dan timer **15 detik** selama aplikasi aktif.
+- **Web Fullstack:** memakai `FirestoreProductRepository` dan
+  `FirestoreTransactionRepository` langsung terhadap Firestore per toko dengan
+  in-memory cache TTL **15 detik** serta invalidasi otomatis saat mutasi/checkout.
+- **Keamanan (`firebase/firestore.rules`):** mewajibkan `request.auth != null`,
+  validasi peran Owner/Kasir, serta keanggotaan toko di seluruh koleksi data toko
+  dan undangan. Pastikan rules terbaru dideploy ke konsol Firebase sebelum produksi.
 
-`CloudReadThrough` mengutamakan server, memakai ulang hasil selama 15 detik,
-backoff kegagalan 30 detik, serta timeout 8 detik dengan fallback cache lokal.
-Perubahan produk/hapus dan transaksi yang masih tertunda dilindungi dari hasil
-cloud usang. Revisi data sesi menyegarkan dashboard, katalog, statistik, dan
-laporan. Stok lintas perangkat masih last-write-wins, bukan atomik. Tidak ada
-snapshot atomik lintas halaman/koleksi; batas 10.000 dokumen per koleksi.
-Pemindaian koleksi tetap memakai read Firestore sesuai jumlah dokumen.
-
-Impor Firestore `iyangunshop` / `stores/toko-utama` terverifikasi pada
-19 November 2026: 90 dokumen dibuat dan terbaca ulang, 24 produk, 66 nota tunai,
-394 unit, Rp3.035.800. Data presentasi mencakup 6–20 November 2026 inklusif
-(15 hari sampai hari ini, 3–6 nota/hari); bukan klaim
-penjualan aktual. Tidak ada label visual demo; metadata asal tetap internal.
-
-Bukti impor bukan bukti unduh data lewat aplikasi nyata atau pemulihan perangkat
-baru. APK cloud-first belum dibangun/dipasang. Produk lama sebelum outbox aktif
-tidak otomatis di-backfill. Web tidak memakai SQLite atau cloud-first native.
-
-Akses baca tanpa autentikasi diketahui menghasilkan HTTP 200. Rules tidak diubah;
-pengguna menolak tambahan login/PIN/Anonymous Auth. Autentikasi dan isolasi tenant
-belum terjamin. Pemilihan peran bukan pengaman data.
-
-Rahasia tidak boleh masuk repository atau dokumentasi. Konfigurasi build di APK
-bukan tempat aman bagi secret server. Groq/cloud memerlukan jaringan dan dapat
-mengirim konteks toko ke penyedia; kegagalan layanan tidak boleh menghilangkan
-transaksi SQLite. QRIS produksi memerlukan provider resmi, konfirmasi server,
-dan webhook tervalidasi; jangan menyimpan secret pembayaran di aplikasi.
+Batas yang tetap perlu diperhatikan:
+- Stok lintas perangkat masih last-write-wins (belum transaksi pengurangan atomik
+  berbasis server untuk penjualan bersamaan); pembacaan koleksi penuh tetap berbatas
+  10.000 dokumen per koleksi.
+- Produk lama yang dibuat sebelum sinkronisasi aktif tidak otomatis di-backfill.
+- Rahasia server/payment tidak boleh masuk ke `.env` klien (`--dart-define` ikut
+  tertanam di APK); Groq tetap membutuhkan jaringan dan persetujuan pengiriman konteks
+  ke penyedia; QRIS produksi tetap memerlukan provider/webhook server resmi.
 
 ## Karakter dan prinsip
 
@@ -138,16 +142,16 @@ Praktis, tenang, jelas, dapat dipercaya. Identitas violet `#7C3AED` dan
 
 ## Bukti dan pekerjaan berikutnya
 
-Validasi terakhir yang dilaporkan pada 19 November 2026: analyzer bersih,
-240 test Flutter dan 12 test Node lulus; tidak dijalankan ulang untuk pembaruan
-dokumen ini. APK debug 15 November pernah dibangun/dipasang/diluncurkan pada
-Samsung SM_A366B, tetapi bukan APK cloud-first terbaru. Build/install cloud-first,
-unduh data cloud melalui aplikasi nyata, audit UI/alur penuh, pemindaian fisik,
-cetak label/struk, dan live Groq belum terverifikasi.
+Validasi terakhir yang dijalankan pada **30 November 2026**: `flutter analyze --no-pub`
+bersih (0 issue), **305/305 `flutter test` lulus**, serta build Web (`build/web`) dan
+Android debug APK (`mobile/build/app/outputs/flutter-apk/app-debug.apk`) dengan
+`--dart-define-from-file=../.env` selesai sukses. Pada sesi build terakhir tidak ada
+perangkat Android tersambung via `adb`; pemasangan APK fisik terakhir tercatat 23
+November 2026 pada Samsung SM-A366B (`RRGYC07G09Z`).
 
-Langkah berikutnya: verifikasi build/install dan pembacaan cloud di Android,
-outbox, pemulihan serta backfill, cetak/pindai label, dan pematangan rencana
-Monitor. Pengamanan akses tetap celah produksi; login/PIN/Anonymous Auth tidak
-boleh ditambahkan tanpa persetujuan baru. QRIS resmi, restok prediktif, snapshot
-modal untuk laba historis, foto koreksi privat, TFLite, serta WhatsApp/Ollama
-`backend-agent` bukan fitur produksi yang dijanjikan.
+Langkah berikutnya yang masih terbuka: verifikasi langsung perangkat Android untuk
+alur penuh Firebase Auth + multi-toko live, deployment/uji emulator `firestore.rules`
+dan indeks komposit, uji Monitor cloud layout, pemindaian kamera & cetak fisik,
+serta uji live API Groq. QRIS resmi, pengurangan stok atomik server, restok prediktif,
+snapshot modal untuk laba historis, foto koreksi privat, TFLite, dan WhatsApp/Ollama
+`backend-agent` tetap bukan fitur produksi aktif.

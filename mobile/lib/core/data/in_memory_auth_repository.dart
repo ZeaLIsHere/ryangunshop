@@ -9,7 +9,7 @@ import '../../core/session/user_role.dart';
 import 'auth_repository.dart';
 
 /// Implementasi in-memory AuthRepository untuk pengujian dan state terisolasi.
-class InMemoryAuthRepository implements AuthRepository {
+class InMemoryAuthRepository implements LocalAuthStore {
   final Map<String, UserAccount> _usersById = {};
   final Map<String, String> _passwordHashes = {};
   final Map<String, String> _salts = {};
@@ -140,7 +140,51 @@ class InMemoryAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<CashierInvitation> createInvitation({
+  Future<void> cacheAuthenticatedSession(
+    UserAccount user, {
+    StoreInfo? store,
+  }) async {
+    if (store != null) {
+      _stores[store.id] = store;
+    }
+    await upsertCachedUser(user);
+    _currentUserId = user.id;
+  }
+
+  @override
+  Future<void> upsertCachedUser(UserAccount user) async {
+    _usersById.removeWhere(
+      (id, existing) =>
+          id != user.id &&
+          existing.email.toLowerCase() == user.email.toLowerCase(),
+    );
+    _usersById[user.id] = user;
+  }
+
+  @override
+  Future<UserAccount?> getCachedUserById(String userId) async =>
+      _usersById[userId];
+
+  @override
+  Future<StoreInfo?> getStoreByOwnerId(String ownerId) async {
+    for (final store in _stores.values) {
+      if (store.ownerId == ownerId) return store;
+    }
+    return null;
+  }
+
+  @override
+  Future<String?> getActiveMembershipStoreId(String userId) async {
+    for (final member in _members.reversed) {
+      if (member.userId == userId && member.isActive) {
+        return member.storeId;
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<UserAccount> lookupInvitableCashier({
     required String storeId,
     required String cashierEmail,
   }) async {
@@ -155,8 +199,16 @@ class InMemoryAuthRepository implements AuthRepository {
       orElse: () => null,
     );
 
-    if (targetUser != null && targetUser.isOwner) {
-      throw const AuthException('Tidak dapat mengundang akun Pemilik sebagai kasir.');
+    if (targetUser == null) {
+      throw const AuthException(
+        'Akun kasir dengan email tersebut tidak ditemukan.',
+      );
+    }
+
+    if (targetUser.isOwner) {
+      throw const AuthException(
+        'Tidak dapat mengundang akun Pemilik sebagai kasir.',
+      );
     }
 
     // Periksa apakah sudah menjadi anggota aktif
@@ -164,7 +216,9 @@ class InMemoryAuthRepository implements AuthRepository {
       (m) => m.storeId == storeId && m.userEmail.toLowerCase() == cleanEmail && m.isActive,
     );
     if (isAlreadyMember) {
-      throw const AuthException('Kasir sudah menjadi anggota aktif di toko ini.');
+      throw const AuthException(
+        'Kasir sudah menjadi anggota aktif di toko ini.',
+      );
     }
 
     // Periksa apakah ada undangan pending yang aktif
@@ -172,8 +226,25 @@ class InMemoryAuthRepository implements AuthRepository {
       (i) => i.storeId == storeId && i.cashierEmail.toLowerCase() == cleanEmail && i.isPending,
     );
     if (hasPending) {
-      throw const AuthException('Undangan aktif untuk kasir ini sudah dikirimkan.');
+      throw const AuthException(
+        'Undangan aktif untuk kasir ini sudah dikirimkan.',
+      );
     }
+
+    return targetUser;
+  }
+
+  @override
+  Future<CashierInvitation> createInvitation({
+    required String storeId,
+    required String cashierEmail,
+  }) async {
+    final cleanEmail = cashierEmail.trim().toLowerCase();
+    await lookupInvitableCashier(
+      storeId: storeId,
+      cashierEmail: cleanEmail,
+    );
+    final store = _stores[storeId]!;
 
     final owner = _usersById[store.ownerId];
     final invitation = CashierInvitation(

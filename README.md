@@ -1,52 +1,32 @@
 # RyanGunshop
 
-Aplikasi kasir dan pengelolaan warung Android berbasis Flutter/Dart,
-cloud-first pada native dengan cache dan operasi offline SQLite/Drift.
-Web hanya pratinjau lokal. Mini-SRS menjadi sumber requirement,
-bukan bukti seluruh fitur sudah berjalan di produksi.
+Aplikasi kasir dan pengelolaan warung Android/Web berbasis Flutter/Dart, terintegrasi **Firebase Auth & Cloud Firestore** secara *fullstack* multi-toko (dengan cache dan operasi offline SQLite/Drift serta pola *Stale-While-Revalidate* pada native).
 
-## Status — 19 November 2026
+## Status — 30 November 2026
 
-Branch integrasi: `feat/ui-shell-owner-barcode`. Tahap UI-only sudah dilewati;
-integrasi lintas fitur berikut disetujui pengguna. Basis kode terakhir dipush:
-`a85a159`. Fondasi Monitor mulai dibangun atas persetujuan pengguna; belum UI aktif.
+Branch aktif: `main` (basis integrasi terakhir `162d3da` + pembaruan Fullstack Firebase & Optimasi Navigasi/UX).
 
 | Area | Kondisi berjalan |
 |---|---|
-| POS lokal | Produk, stok, draft keranjang, nota tunai, snapshot item, dan pengurangan stok memakai SQLite/Drift; database baru kosong |
-| Peran | Pemilik/kasir dipilih di Pengaturan tanpa login/PIN; kelola produk hanya pemilik, izin dibaca ulang saat simpan; bukan batas keamanan |
+| Autentikasi & Peran | Registrasi/Login terintegrasi **Firebase Authentication** (`FirebaseAuthRepository`) + profil Firestore `users/{uid}` (fallback `DriftAuthRepository` saat `FIREBASE_ENABLED=false`). Pemilik (Owner) dan Kasir dibedakan saat daftar; pemilik membuat toko otomatis dan kasir terhubung via undangan sehingga data tokonya mengikuti toko Owner. Pemilih peran demo di Pengaturan sudah dihapus. |
+| Kelola & Undang Kasir | Pemilik mengundang kasir lewat `InviteCashierSheet` dengan verifikasi akun kasir (`lookupInvitableCashier`) sebelum undangan dikirim ke `cashier_invitations`. Kasir tanpa toko diarahkan ke `CashierPendingInvitationScreen` untuk Terima/Tolak undangan. |
+| POS & Multi-Toko Fullstack | Pada native: SQLite/Drift skema v8 terisolasi per `activeStoreId` via `AppDatabase.ensureStoreScope`, sinkronisasi dua arah melalui `SyncEngine` & `CloudReadThrough` (mode SWR non-blocking pada aplikasi). Pada Web: akses langsung `FirestoreProductRepository` & `FirestoreTransactionRepository` dengan in-memory cache TTL 15 detik. |
+| Navigasi & UX | `AppShell` memakai `IndexedStack` dengan *lazy tab mounting*, preservasi state katalog lintas transaksi, precache ikon, haptic ringan, dan scroll-to-top saat tab aktif ditekan ulang. `AppRouter.smoothRoute` (190 ms) & `crossfadeDuration` (200 ms) menyelaraskan transisi. `SplashScreen` adaptif (850 ms pasca-onboarding, paralel dengan `ensureAuthRestored()`). ViewModel memperbarui data tanpa kedipan (*zero-flash*). |
 | Beranda kasir | Hero Omzet asli, laporan harian, empat bento Aksi Cepat, nota terkini |
-| Beranda pemilik | Analitik repository Hari ini/7 hari/30 hari, Smooth Area Line Chart bergradien violet interaktif, Status Stok, Bento Aksi Kelola, produk terlaris, dan nota |
+| Beranda pemilik | Analitik repository Hari ini/7 hari/30 hari, *Smooth Area Line Chart* interaktif, Status Stok, Bento Aksi Kelola (termasuk Monitor Toko 2.5D), produk terlaris, dan nota |
 | Statistik | Layar statistik berbasis Bento Grid Asimetris Fungsional: estimasi nilai aset toko, omzet, kesehatan inventaris, efisiensi margin, dan komposisi kategori |
 | Komponen Beranda | Hero/aksi/nota bersama; Pintasan Menu pada kedua peran dengan perataan tinggi kartu (`IntrinsicHeight`): katalog, keranjang, riwayat, pengaturan, statistik, chatbot |
-| Produk | Judul `Produk`, tanpa badge lokal; grid lazy 2 kolom pada 360 dp, 3 pada 600 dp, 5 pada 1024 dp, aman pada text scale 1.3 dalam pengujian otomatis |
-| Barcode | Kamera `mobile_scanner` nyata, fallback manual, generator kode internal RG dan label Code128 untuk pemilik |
+| Produk | Judul `Produk`, tanpa badge lokal; grid lazy responsif (2/3/5 kolom) dengan `RepaintBoundary` per kartu, aman pada text scale 1.3 |
+| Barcode | Kamera `mobile_scanner` nyata, fallback manual, generator kode internal RG dan label Code128 PDF A4 untuk pemilik |
 | Laporan | PDF/XLSX harian dari repository, berbagi Android; bukan penyimpanan otomatis ke Downloads |
-| IyanBoT | Groq dengan tool baca dan draft; transaksi/produk perlu konfirmasi sebelum disimpan; produk hanya pemilik; live API belum terverifikasi dan pengujian dijeda pengguna |
-| Firebase | Native bersakelar `FIREBASE_ENABLED`; `CloudReadThrough` cloud-first, cache hasil server 15 detik, backoff 30 detik, timeout 8 detik lalu fallback cache; outbox saat startup/perubahan sesi dan tiap 15 detik selama aplikasi berjalan |
-| Konsistensi UI | Perubahan tertunda dilindungi dari cloud usang; revisi data sesi memperbarui dashboard, katalog, statistik, dan laporan |
-| Monitor | Isometrik native, editor drag, tiga template, penempatan massal dan alert stok tersedia lokal; jalur sync layout ditulis, belum diuji live |
+| IyanBoT | Groq dengan tool baca dan draft; transaksi/produk perlu konfirmasi sebelum disimpan; produk hanya pemilik; uji API live belum dijalankan ulang |
+| Monitor | Isometrik 2.5D native, kanvas fullscreen editor (`MonitorEditorScreen`), 4 tipe fixture (Rak, Kulkas, Etalase, Meja Kasir), penempatan massal, Quick-Peek, filter restok & pencarian spasial, serta sync layout ke `stores/{storeId}/layouts/main` |
 | QRIS | Jalur simulasi tersedia; pembayaran QRIS nyata belum terverifikasi |
 | Denah/360 | Arsip fitur, bukan navigasi utama |
 
-Laba historis belum dihitung karena snapshot harga modal transaksi belum tersedia.
-Produk terlaris menampilkan penjualan kotor sebelum diskon nota, bukan laba.
-Impor Firestore `iyangunshop` / `stores/toko-utama` terverifikasi: 90 dokumen
-dibuat dan terbaca ulang, 24 produk, 66 nota tunai, 394 unit, Rp3.035.800.
-Rentang data presentasi 6–20 November 2026 inklusif (15 hari sampai hari ini,
-3–6 nota/hari). Tanpa label visual demo; metadata asal
-internal. Ini bukan klaim penjualan aktual atau bukti unduh data lewat aplikasi.
+Laba historis belum dihitung karena snapshot harga modal transaksi belum tersedia. Produk terlaris menampilkan penjualan kotor sebelum diskon nota, bukan laba. Stok lintas perangkat masih last-write-wins (bukan pengurangan atomik berbasis Cloud Functions/transaksi stok di server) dan timer sinkronisasi berjalan selama aplikasi terbuka.
 
-Produk lama tidak otomatis masuk outbox; belum ada jaminan backfill atau
-pemulihan perangkat baru. Stok lintas perangkat masih last-write-wins, bukan
-atomik. Tidak ada snapshot atomik lintas halaman/koleksi; batas 10.000 dokumen
-per koleksi. Full scan tetap memakai read Firestore sesuai jumlah dokumen.
-Timer sinkronisasi bukan layanan latar belakang Android. Web hanya pratinjau
-lokal tanpa SQLite/cloud-first native. POS lokal tidak memerlukan `backend-agent`.
-
-**Batas keamanan:** akses baca tanpa autentikasi diketahui menghasilkan HTTP 200.
-Rules tidak diubah; pengguna menolak tambahan login/PIN/Anonymous Auth. Impor
-berhasil bukan bukti isolasi tenant atau keamanan produksi.
+**Keamanan:** [firebase/firestore.rules](firebase/firestore.rules) mewajibkan `request.auth != null` dan validasi peran/keanggotaan toko pada `users`, `stores/{storeId}` (beserta `products`, `transactions`, `meta`, `layouts`, `members`), serta `cashier_invitations`. Pastikan rules terbaru selalu dideploy ke proyek Firebase aktif sebelum pengujian produksi.
 
 ## Tim dan dokumen
 
@@ -134,30 +114,25 @@ Sertakan `app_database.g.dart` bersama perubahan skema/migrasi dalam PR.
 VS Code: pasang extension Dart/Flutter, pilih emulator/perangkat, lalu konfigurasi
 **RyanGunshop — Android Preview** di Run and Debug dan tekan `F5`.
 Konfigurasi workspace ada di `.vscode/`. Validasi Android memakai emulator atau
-perangkat; `flutter run -d chrome` hanya untuk inspeksi susunan layar.
+perangkat; untuk Web fullstack atau pratinjau cepat jalankan
+`flutter run -d chrome --dart-define-from-file=../.env`.
 
-### Build Android dengan konfigurasi privat
+### Build Web & Android dengan konfigurasi privat
 
 Berkas `.env` privat disediakan pengelola di root proyek. Jangan membaca,
 menyalin, menampilkan, atau commit isinya untuk dokumentasi. Build lokal tanpa
-konfigurasi layanan tetap tersedia lewat `flutter build apk --debug`.
-
-Dari `mobile/`, perintah `sh` yang dipakai pada build 15 November
-(bukan bukti APK cloud-first sudah dibangun):
-
-```sh
-JAVA_TOOL_OPTIONS=-Dorg.gradle.project.kotlin.incremental=false flutter build apk --debug --dart-define-from-file=../.env
-```
-
-Untuk PowerShell, assignment environment terpisah:
+Firebase tetap tersedia lewat `flutter build apk --debug`, sedangkan build
+fullstack (Firebase Auth + Firestore) memakai `--dart-define-from-file=../.env`:
 
 ```powershell
-$env:JAVA_TOOL_OPTIONS = '-Dorg.gradle.project.kotlin.incremental=false'
+cd mobile
+flutter build web --no-pub --dart-define-from-file=../.env
 flutter build apk --debug --dart-define-from-file=../.env
 ```
 
-APK: `mobile/build/app/outputs/flutter-apk/app-debug.apk`. Opsi Kotlin tersebut
-merupakan workaround build debug yang dipakai, bukan perubahan konfigurasi sumber.
+Output build: `mobile/build/web` dan `mobile/build/app/outputs/flutter-apk/app-debug.apk`.
+(Pada lingkungan Windows/CI tertentu yang membutuhkan penonaktifan incremental
+Kotlin Gradle, dapat disetel `$env:JAVA_TOOL_OPTIONS = '-Dorg.gradle.project.kotlin.incremental=false'`).
 `--dart-define` tidak menyembunyikan secret dalam APK. Jangan memasukkan service
 account, private key, atau secret pembayaran. Groq/Firebase memerlukan jaringan,
 dapat menimbulkan biaya, dan dapat mengirim data toko ke penyedia.
@@ -181,40 +156,24 @@ dapat menimbulkan biaya, dan dapat mengirim data toko ke penyedia.
 
 ## Bukti validasi terakhir
 
-Hasil terakhir yang dilaporkan, bukan eksekusi ulang saat penyuntingan dokumen:
-
-- `flutter analyze --no-pub`: bersih.
-- `flutter test --no-pub --reporter expanded`: **268/268 lulus**.
-- `node --test mobile/tool/seed_firestore_november.test.mjs`: **12/12 lulus**.
-- 20 November 2026: APK debug cloud-first + Monitor (dengan pembaruan Bento Aksi Kelola, Smooth Area Line Chart, dan Bento Grid Statistik) berhasil dibangun sekitar **19–50 detik**, dipasang memakai `adb install -r`, dan diluncurkan pada Samsung **SM_A366B**, perangkat `RRGYC07G09Z`. Pemasangan ulang mempertahankan data lokal.
-- UI fisik menyeluruh, alur pemindaian penuh, cetak label/struk, serta live Groq
-  **belum terverifikasi**. Peluncuran APK tidak membuktikan semua alur tersebut lulus.
+- `flutter analyze --no-pub`: **No issues found!** (30 November 2026).
+- `flutter test`: **305/305 lulus** (`All tests passed!`, 30 November 2026 — mencakup unit/widget test Auth, multi-peran & kelola kasir, `CloudReadThrough.scheduleRefresh()` non-blocking, lazy mounting `AppShell`, keyboard submit, katalog, checkout, laporan, chatbot, serta Monitor).
+- `flutter build web --no-pub --dart-define-from-file=../.env`: **berhasil** (`build/web`, 30 November 2026).
+- `flutter build apk --debug --dart-define-from-file=../.env`: **berhasil** (`mobile/build/app/outputs/flutter-apk/app-debug.apk`, 30 November 2026).
+- Pemasangan APK ke perangkat fisik tidak dijalankan pada sesi build terakhir karena `adb devices` tidak mendeteksi perangkat terhubung (pemasangan fisik terakhir tercatat 23 November 2026 pada Samsung SM-A366B `RRGYC07G09Z`).
+- Cetak struk thermal fisik, QRIS produksi, serta uji live API Groq tetap belum diuji/diverifikasi secara fisik di perangkat.
 
 ## Riwayat dan tahap berikutnya
 
-Rilis historis `v0.6.0-ui` menyelesaikan tahap UI dengan 90 test dan data contoh.
-Fondasi lokal, kamera nyata, laporan, analitik pemilik, label, Groq, serta outbox
-kemudian ditambahkan. Klaim data sesi/contoh pada rilis lama bukan kondisi POS
-Android sekarang; riwayat rinci tetap di `PROGRESS.md`.
+Rilis historis `v0.6.0-ui` menyelesaikan tahap UI dengan 90 test dan data contoh;
+riwayat terperinci setiap fase tetap dicatat di `PROGRESS.md`.
 
-Belum selesai atau belum terverifikasi untuk produksi:
+Pekerjaan lanjutan produksi/pengujian fisik yang masih terbuka:
 
-- Pengamanan akses, identitas tepercaya, claim/keanggotaan toko, serta pengujian
-  isolasi tenant dan rules. Login/PIN/Anonymous Auth ditolak pengguna; perubahan
-  autentikasi perlu persetujuan baru. Pilihan peran bukan pengaman.
-- Build/install APK cloud-first, unduh data dan unggah outbox lewat aplikasi,
-  backfill produk lama, pemulihan perangkat baru, konflik stok lintas perangkat,
-  dan sinkronisasi latar belakang Android bila disetujui.
-- Monitor lokal tersedia dengan editor, penempatan dan kanvas; jalur cloud layout
-  perlu uji live dan visual Android. Review lintas pemilik tetap berlaku.
-- QRIS resmi: charge dan secret di server, signature/webhook tervalidasi sebelum
-  pembayaran dinyatakan berhasil.
-- Cetak fisik, snapshot modal untuk laba historis, serta rencana restok berbasis
-  penjualan, lead time, stok pengaman, dan target persediaan.
-- Foto koreksi privat dengan consent, penghapusan EXIF/GPS, retensi dan akses
-  tenant-scoped yang diuji; model TFLite beserta kalibrasi perangkat.
-- WhatsApp/Ollama `backend-agent` sebagai pengembangan terpisah, bukan langkah
-  instalasi yang diperlukan untuk POS lokal.
+- Deployment/verifikasi rules & indeks Firestore di konsol/emulator untuk skenario isolasi multi-toko secara menyeluruh dan migrasi/backfill data produk lama bila dibutuhkan.
+- Penanganan konflik stok konkuren lintas perangkat di server (mis. `FieldValue.increment(-qty)` / Cloud Functions), plus sinkronisasi latar belakang Android bila disetujui.
+- Uji perangkat Android fisik untuk alur penuh Firebase Auth + multi-toko live, Monitor cloud layout, pemindaian kamera fisik, cetak label/struk fisik, dan live Groq.
+- QRIS resmi (charge/webhook tervalidasi server) serta snapshot modal historis bila dibutuhkan.
 
 Dependensi/layanan baru perlu persetujuan dan PR. Pertahankan kepemilikan berkas,
 review lintas anggota, serta larangan commit rahasia sesuai `AGENTS.md`/`TEAM.md`.
