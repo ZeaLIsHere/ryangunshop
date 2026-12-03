@@ -15,6 +15,21 @@ berjalan tanpa harus menebak dari riwayat commit.
   pengujian sudah selesai tetapi verifikasi emulator atau tinjauan PR belum ada, dan
   `selesai` hanya bila seluruh poin "Definisi selesai" di `TEAM.md` terpenuhi.
 
+## Pembaruan 3 Desember 2026 — isolasi data toko (review)
+
+- Branch `feat/backend-store-scope-isolation` sudah menggabungkan `origin/main`
+  terbaru. Perpindahan toko kini ditolak bila outbox toko lama masih berisi
+  perubahan; sesi akun baru tidak diaktifkan dan alasan ditampilkan pada login.
+- Data lokal lama tanpa penanda toko tidak otomatis diberikan kepada toko cloud
+  baru. Cache toko hanya boleh dibersihkan ketika jalur sinkronisasi cloud aktif;
+  mode lokal menolak perpindahan yang akan menghapus satu-satunya salinan data.
+  Keranjang dan ringkasan dalam memori dibersihkan saat sesi berganti.
+- Verifikasi kode: `flutter analyze --no-pub` bersih dan `flutter test --no-pub`
+  308/308 lulus. APK debug dibangun dan dipasang ulang via `adb install -r` pada
+  Pixel 8 (2) API 35; proses aplikasi berjalan tanpa error startup pada logcat.
+  Pengujian Firebase live dua akun/dua toko dan tinjauan PR masih diperlukan
+  sebelum status `selesai`.
+
 ## Kondisi terkini — 30 November 2026
 
 - **Integrasi Fullstack Firebase Auth, Multi-Toko & Undang Kasir selesai di kode:**

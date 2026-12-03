@@ -15,7 +15,7 @@ class AuthViewModel extends ChangeNotifier {
   UserRole _registerRole = UserRole.owner;
 
   bool get isLoading => _isLoading;
-  String? get errorMessage => _errorMessage;
+  String? get errorMessage => _errorMessage ?? session.authRecoveryError;
   UserRole get registerRole => _registerRole;
 
   void setRegisterRole(UserRole role) {
@@ -26,6 +26,7 @@ class AuthViewModel extends ChangeNotifier {
   }
 
   void clearError() {
+    session.clearAuthRecoveryError();
     if (_errorMessage != null) {
       _errorMessage = null;
       notifyListeners();
@@ -44,6 +45,7 @@ class AuthViewModel extends ChangeNotifier {
 
     _isLoading = true;
     _errorMessage = null;
+    session.clearAuthRecoveryError();
     notifyListeners();
 
     try {
@@ -96,7 +98,8 @@ class AuthViewModel extends ChangeNotifier {
       return null;
     }
 
-    if (_registerRole == UserRole.owner && (storeName == null || storeName.trim().isEmpty)) {
+    if (_registerRole == UserRole.owner &&
+        (storeName == null || storeName.trim().isEmpty)) {
       _errorMessage = 'Nama toko wajib diisi untuk akun Pemilik.';
       notifyListeners();
       return null;
