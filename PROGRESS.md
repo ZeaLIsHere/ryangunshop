@@ -32,6 +32,23 @@ berjalan tanpa harus menebak dari riwayat commit.
 
 ## Kondisi terkini — 30 November 2026
 
+**Pemberitahuan stok owner — 3 Desember 2026 (`feat/ui-shell-owner-stock-alerts`, review).**
+
+- Beranda owner kini menampilkan kartu pemberitahuan dari katalog toko aktif:
+  jumlah stok kosong dan menipis mengikuti ambang per produk. Ketukan membuka
+  daftar rinci dengan aksi Kelola produk dan Muat ulang. Daftar tetap dapat
+  dibuka bila data laporan Beranda gagal dimuat.
+- Layar daftar memuat ulang saat akun, toko, atau revisi data berubah; kasir tidak
+  dapat membaca daftar. Kegagalan repository punya tindakan Coba lagi, sedangkan
+  cache saat pembacaan server gagal diberi keterangan jelas. Ini pemberitahuan saat
+  aplikasi dibuka, bukan push/notifikasi sistem Android di latar belakang.
+- Verifikasi: `flutter analyze --no-pub` bersih; test dashboard 12/12 lulus,
+  termasuk 360 dp dan skala teks 1,3. Uji penuh ulang 306/306 lulus; percobaan
+  pertama 305/306, kegagalan tunggal tidak berulang pada `--fail-fast`.
+  `flutter run -d emulator-5554 --no-pub --debug` dicoba, tetapi build Gradle
+  belum selesai setelah beberapa menit dan dihentikan; layar belum diverifikasi
+  visual di emulator. Review PR masih diperlukan.
+
 **Pekerjaan backend 3 Desember 2026 — seed katalog per toko (`feat/backend-store-seed`, review).**
 
 - Tool `backend/seed_store.mjs` menargetkan `activeStoreId` owner tertentu,
