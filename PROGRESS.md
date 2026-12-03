@@ -32,6 +32,23 @@ berjalan tanpa harus menebak dari riwayat commit.
 
 ## Kondisi terkini — 30 November 2026
 
+**Pekerjaan backend 3 Desember 2026 — seed katalog per toko (`feat/backend-store-seed`, review).**
+
+- Tool `backend/seed_store.mjs` menargetkan `activeStoreId` owner tertentu,
+  memeriksa kecocokan profil owner, toko, dan keanggotaan aktif sebelum menulis.
+  Seed hanya membuat 24 produk dengan create-only dan read-back; tidak membuat
+  nota contoh. Katalog yang sudah berisi produk lain ditolak.
+- Mode bawaan hanya menampilkan rencana tanpa jaringan. Pengisian Firestore live
+  perlu dijalankan operator dengan token OAuth lokal; belum dilakukan pada tugas ini.
+  Petunjuk ada di `backend/README.md`.
+- Verifikasi lokal: 18/18 test Node (tool baru dan tool November) lulus; dry-run
+  tanpa jaringan berhasil; `flutter analyze --no-pub` bersih. `flutter test`
+  dicoba tetapi berhenti pada pemuatan test pertama tanpa progres dan dihentikan;
+  validasi Flutter penuh perlu diulang sebelum PR.
+- Branch ini terpisah dari perbaikan isolasi SQLite saat pindah toko pada
+  `feat/backend-store-scope-isolation`; kedua PR perlu ditinjau dan digabungkan
+  secara berurutan sebelum diuji bersama di perangkat.
+
 - **Integrasi Fullstack Firebase Auth, Multi-Toko & Undang Kasir selesai di kode:**
   - `FirebaseAuthRepository` menghubungkan registrasi/login Owner dan Kasir ke **Firebase Authentication** + dokumen Firestore (`users/{uid}`, `stores/{storeId}`, `stores/{storeId}/members/{uid}`, `cashier_invitations/{invitationId}`), dengan fallback `DriftAuthRepository` saat `FIREBASE_ENABLED=false`.
   - Pembedaan peran saat daftar: Owner wajib membuat toko, sementara Kasir mendaftar tanpa toko awal lalu menerima undangan dari Owner agar `activeStoreId` dan seluruh data toko (produk, stok, nota, monitor) otomatis mengikuti toko Owner.
