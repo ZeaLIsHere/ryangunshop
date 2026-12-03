@@ -9,9 +9,11 @@ import 'package:ryangunshop/core/data/drift_auth_repository.dart';
 import 'package:ryangunshop/core/data/firebase_auth_repository.dart';
 import 'package:ryangunshop/core/data/product_record.dart';
 import 'package:ryangunshop/core/data/sync/drift_sync_queue.dart';
+import 'package:ryangunshop/core/data/sync/firestore_schema.dart';
 import 'package:ryangunshop/core/data/sync/outbox.dart';
 import 'package:ryangunshop/core/session/app_session.dart';
 import 'package:ryangunshop/core/session/user_role.dart';
+import 'package:ryangunshop/features/checkout/model/cart_item.dart';
 import 'package:ryangunshop/features/auth/model/cashier_invitation.dart';
 import 'package:ryangunshop/features/auth/model/store_info.dart';
 import 'package:ryangunshop/features/auth/model/store_member.dart';
@@ -572,16 +574,150 @@ void main() {
             createdAt: DateTime.now(),
           ),
         );
-        final clearedWithPending = await database.ensureStoreScope('str-B');
-        expect(clearedWithPending, isFalse);
+        await expectLater(
+          database.ensureStoreScope('str-B'),
+          throwsA(isA<StoreScopeBlockedException>()),
+        );
         expect((await database.listProducts()).length, 1);
 
         // Bila outbox bersih, pindah ke toko lain membersihkan cache toko lama.
         await database.delete(database.syncOutboxEntries).go();
-        final clearedClean = await database.ensureStoreScope('str-B');
+        final clearedClean = await database.ensureStoreScope(
+          'str-B',
+          allowCacheReset: true,
+        );
         expect(clearedClean, isTrue);
         expect(await database.listProducts(), isEmpty);
       },
     );
+
+    test('login toko lain ditolak sampai outbox toko lama selesai', () async {
+      final session = AppSession(
+        database: database,
+        authRepository: repo,
+        allowStoreCacheReset: true,
+      );
+      addTearDown(session.dispose);
+      await session.ensureAuthRestored();
+
+      final ownerA = await session.registerOwner(
+        name: 'Pemilik A',
+        email: 'a@example.com',
+        password: 'password123',
+        storeName: 'Toko A',
+      );
+      await session.productRepository.save(
+        const ProductRecord(
+          id: 'produk-a',
+          name: 'Produk A',
+          salePrice: 5000,
+          stock: 4,
+        ),
+      );
+      session.cart.restoreDraft(const [
+        CartItem(
+          productId: 'produk-a',
+          productName: 'Produk A',
+          unitPrice: 5000,
+          quantity: 1,
+          unit: 'pcs',
+        ),
+      ]);
+      await session.flushCartDraft();
+      final queue = DriftSyncQueue(database);
+      await queue.enqueue(
+        OutboxEntry(
+          entity: SyncEntityType.product,
+          entityId: 'produk-a',
+          operation: SyncOperation.upsert,
+          payload: const {'id': 'produk-a'},
+          createdAt: DateTime.now(),
+        ),
+      );
+
+      await expectLater(
+        session.registerOwner(
+          name: 'Pemilik B',
+          email: 'b@example.com',
+          password: 'password123',
+          storeName: 'Toko B',
+        ),
+        throwsA(
+          isA<AuthException>().having(
+            (error) => error.message,
+            'message',
+            contains('belum tersinkron'),
+          ),
+        ),
+      );
+      expect(session.isAuthenticated, isFalse);
+      expect(session.cart.isEmpty, isTrue);
+      expect((await database.listProducts()).single.id, 'produk-a');
+      expect((await queue.pending()).length, 1);
+
+      await repo.login(email: 'b@example.com', password: 'password123');
+      final restored = AppSession(
+        database: database,
+        authRepository: repo,
+        allowStoreCacheReset: true,
+      );
+      addTearDown(restored.dispose);
+      await restored.ensureAuthRestored();
+      expect(restored.isAuthenticated, isFalse);
+      expect(restored.authRecoveryError, contains('belum tersinkron'));
+
+      await database.delete(database.syncOutboxEntries).go();
+      final ownerB = await session.login('b@example.com', 'password123');
+      expect(ownerB.activeStoreId, isNot(ownerA.activeStoreId));
+      expect(session.activeStoreId, ownerB.activeStoreId);
+      expect(await database.listProducts(), isEmpty);
+      expect(session.cart.isEmpty, isTrue);
+    });
+
+    test('data lokal lama tidak diberikan ke toko cloud baru', () async {
+      await database.saveProduct(
+        ProductsCompanion.insert(
+          id: 'produk-lama',
+          name: 'Produk lama',
+          salePrice: 5000,
+          stock: 3,
+          updatedAt: DateTime.now(),
+        ),
+      );
+      await expectLater(
+        database.ensureStoreScope('str-baru'),
+        throwsA(isA<StoreScopeBlockedException>()),
+      );
+      expect((await database.listProducts()).single.id, 'produk-lama');
+      expect(
+        await database.ensureStoreScope(FirestoreSchema.defaultStoreId),
+        isTrue,
+      );
+      expect((await database.listProducts()).single.id, 'produk-lama');
+    });
+
+    test('mode lokal tidak menghapus satu-satunya salinan toko lama', () async {
+      await database.ensureStoreScope('str-A');
+      await database.saveProduct(
+        ProductsCompanion.insert(
+          id: 'produk-a',
+          name: 'Produk A',
+          salePrice: 5000,
+          stock: 3,
+          updatedAt: DateTime.now(),
+        ),
+      );
+      await expectLater(
+        database.ensureStoreScope('str-B'),
+        throwsA(
+          isA<StoreScopeBlockedException>().having(
+            (error) => error.message,
+            'message',
+            contains('hanya tersimpan'),
+          ),
+        ),
+      );
+      expect((await database.listProducts()).single.id, 'produk-a');
+    });
   });
 }
