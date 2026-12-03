@@ -1,8 +1,19 @@
 import 'package:drift/drift.dart';
 
+import 'sync/firestore_schema.dart';
+
 export 'connection/database_connection.dart' show openAppDatabase;
 
 part 'app_database.g.dart';
+
+class StoreScopeBlockedException implements Exception {
+  const StoreScopeBlockedException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
 
 class Products extends Table {
   TextColumn get id => text()();
@@ -360,9 +371,13 @@ class AppDatabase extends _$AppDatabase {
 
   /// Menjaga cache produk, nota, keranjang, dan layout lokal terisolasi per toko
   /// saat pengguna berpindah ke toko berbeda di perangkat yang sama.
-  Future<bool> ensureStoreScope(String storeId) async {
+  Future<bool> ensureStoreScope(
+    String storeId, {
+    bool allowCacheReset = false,
+    bool protectLegacyData = true,
+  }) async {
     final cleanId = storeId.trim();
-    if (cleanId.isEmpty) return false;
+    if (cleanId.isEmpty) throw ArgumentError.value(storeId, 'storeId');
     return localWrite(() async {
       await customStatement('''
         CREATE TABLE IF NOT EXISTS app_sync_scope (
@@ -374,27 +389,55 @@ class AppDatabase extends _$AppDatabase {
         'SELECT store_id FROM app_sync_scope WHERE id = 1',
       ).getSingleOrNull();
       final previousStoreId = existing?.read<String>('store_id');
-      var clearedOldStore = false;
+      if (protectLegacyData &&
+          previousStoreId == null &&
+          cleanId != FirestoreSchema.defaultStoreId) {
+        if (await _hasStoreData()) {
+          throw const StoreScopeBlockedException(
+            'Data lokal lama belum terikat ke toko. Cadangkan atau sinkronkan '
+            'data toko lama sebelum masuk ke toko lain.',
+          );
+        }
+      }
       if (previousStoreId != null && previousStoreId != cleanId) {
         final pending = await select(syncOutboxEntries).get();
         if (pending.isNotEmpty) {
-          return false;
+          throw const StoreScopeBlockedException(
+            'Perubahan toko sebelumnya belum tersinkron. Masuk kembali ke '
+            'toko sebelumnya, lalu selesaikan sinkronisasi sebelum pindah.',
+          );
         }
-        await delete(products).go();
-        await delete(transactions).go();
-        await delete(transactionItems).go();
-        await delete(monitorLayouts).go();
-        await delete(cartDraftItems).go();
-        await delete(cartDrafts).go();
-        clearedOldStore = true;
+        if (!allowCacheReset && await _hasStoreData()) {
+          throw const StoreScopeBlockedException(
+            'Data toko lama hanya tersimpan di perangkat ini. '
+            'Cadangkan data sebelum masuk ke toko lain.',
+          );
+        }
+        if (allowCacheReset) {
+          await delete(products).go();
+          await delete(transactions).go();
+          await delete(transactionItems).go();
+          await delete(monitorLayouts).go();
+          await delete(cartDraftItems).go();
+          await delete(cartDrafts).go();
+        }
       }
       await customStatement(
         'INSERT OR REPLACE INTO app_sync_scope (id, store_id) VALUES (1, ?)',
         [cleanId],
       );
-      return clearedOldStore;
+      return previousStoreId != cleanId;
     });
   }
+
+  Future<bool> _hasStoreData() async =>
+      (await (select(products)..limit(1)).get()).isNotEmpty ||
+      (await (select(transactions)..limit(1)).get()).isNotEmpty ||
+      (await (select(transactionItems)..limit(1)).get()).isNotEmpty ||
+      (await (select(monitorLayouts)..limit(1)).get()).isNotEmpty ||
+      (await (select(cartDrafts)..limit(1)).get()).isNotEmpty ||
+      (await (select(cartDraftItems)..limit(1)).get()).isNotEmpty ||
+      (await (select(syncOutboxEntries)..limit(1)).get()).isNotEmpty;
 }
 
 class CheckoutLine {
