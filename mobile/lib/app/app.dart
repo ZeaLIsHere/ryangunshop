@@ -112,6 +112,7 @@ class _RyanGunshopAppState extends State<RyanGunshopApp> {
         },
         requireActiveStoreForCloud: true,
         nonBlockingCloudRead: true,
+        allowStoreCacheReset: _syncEngine != null && _cloudReadThrough != null,
       );
   late final bool _ownsSession = widget.session == null;
   Timer? _syncTimer;

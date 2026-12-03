@@ -45,8 +45,9 @@ class _OwnerStockAlertsScreenState extends State<OwnerStockAlertsScreen> {
     final session = AppSessionScope.of(context);
     if (session.role != UserRole.owner) return;
     await session.refreshCloud(force: true);
-    if (mounted)
+    if (mounted) {
       setState(() => _products = session.productRepository.listProducts());
+    }
   }
 
   Future<void> _openCatalog() async {

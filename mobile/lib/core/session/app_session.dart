@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
-import '../config/firebase_bootstrap.dart';
 import '../data/app_database.dart';
 import '../data/cart_draft_repository.dart';
 import '../data/drift_product_repository.dart';
@@ -39,13 +38,15 @@ class AppSession extends ChangeNotifier {
     this.onInvalidateRemoteCaches,
     this.requireActiveStoreForCloud = false,
     this.nonBlockingCloudRead = false,
-  })  : _inMemoryProducts = InMemoryProductRepository([]),
-        cart = CartViewModel(withSampleItems: false),
-        _todayRevenue = 0,
-        _todayTransactionCount = 0,
-        _lowStockCount = 0,
-        _recentTransactions = [] {
-    _authRepository = authRepository ??
+    this.allowStoreCacheReset = false,
+  }) : _inMemoryProducts = InMemoryProductRepository([]),
+       cart = CartViewModel(withSampleItems: false),
+       _todayRevenue = 0,
+       _todayTransactionCount = 0,
+       _lowStockCount = 0,
+       _recentTransactions = [] {
+    _authRepository =
+        authRepository ??
         (database != null
             ? DriftAuthRepository(database!)
             : InMemoryAuthRepository());
@@ -83,6 +84,7 @@ class AppSession extends ChangeNotifier {
   UserAccount? _currentUser;
   StoreInfo? _currentStore;
   bool _authReady = false;
+  String? _authRecoveryError;
   int _authRevision = 0;
   Future<void>? _authRestoreFuture;
 
@@ -91,6 +93,14 @@ class AppSession extends ChangeNotifier {
   String? get activeStoreId => _currentUser?.activeStoreId;
   bool get isAuthenticated => _currentUser != null;
   bool get isAuthReady => _authReady;
+  String? get authRecoveryError => _authRecoveryError;
+
+  void clearAuthRecoveryError() {
+    if (_authRecoveryError == null) return;
+    _authRecoveryError = null;
+    notifyListeners();
+  }
+
   bool get isOwner => _currentUser?.isOwner ?? (_role == UserRole.owner);
   bool get isCashier => _currentUser?.isCashier ?? (_role == UserRole.cashier);
   bool get isCashierLinkedToStore =>
@@ -105,6 +115,7 @@ class AppSession extends ChangeNotifier {
   final VoidCallback? onInvalidateRemoteCaches;
   final bool requireActiveStoreForCloud;
   final bool nonBlockingCloudRead;
+  final bool allowStoreCacheReset;
   final InMemoryProductRepository _inMemoryProducts;
   late final InMemoryTransactionRepository _inMemoryTransactions;
   final CartViewModel cart;
@@ -410,15 +421,15 @@ class AppSession extends ChangeNotifier {
     try {
       final user = await _authRepository.getCurrentUser();
       if (_disposed || _authRevision != revision) return;
-      _currentUser = user;
       if (user != null) {
-        _role = user.role;
         if (user.activeStoreId != null) {
-          if (database != null && FirebaseBootstrap.storeSyncEnabled) {
-            await database!.ensureStoreScope(user.activeStoreId!);
+          if (database != null) {
+            await _prepareStoreScope(user.activeStoreId);
           }
           final store = await _authRepository.getStore(user.activeStoreId!);
           if (_disposed || _authRevision != revision) return;
+          _currentUser = user;
+          _role = user.role;
           _currentStore = store;
           if (database != null || _usesCloudDirectRepositories) {
             dataRevision++;
@@ -427,15 +438,28 @@ class AppSession extends ChangeNotifier {
             unawaited(loadLocalSummary(refreshCloud: true));
           }
         } else {
+          if (database != null) await finishLocalWrites();
+          _currentUser = user;
+          _role = user.role;
           _currentStore = null;
+          _clearBusinessState();
         }
       } else {
         _currentStore = null;
       }
+    } on StoreScopeBlockedException catch (error) {
+      _authRecoveryError = error.message;
+      try {
+        await _authRepository.logout();
+      } catch (_) {}
+      _currentUser = null;
+      _currentStore = null;
+      _clearBusinessState();
     } catch (_) {
       if (_authRevision == revision) {
         _currentUser = null;
         _currentStore = null;
+        _clearBusinessState();
       }
     } finally {
       _authReady = true;
@@ -484,11 +508,13 @@ class AppSession extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    if (database != null) await finishLocalWrites();
     await _authRepository.logout();
     _authRevision++;
     _authReady = true;
     _currentUser = null;
     _currentStore = null;
+    _clearBusinessState();
     if (!_disposed) {
       notifyListeners();
     }
@@ -503,18 +529,38 @@ class AppSession extends ChangeNotifier {
   }
 
   Future<void> _applyAuthenticatedUser(UserAccount user) async {
+    StoreInfo? store;
+    try {
+      if (user.activeStoreId != null) {
+        if (database != null) {
+          await _prepareStoreScope(user.activeStoreId);
+        }
+        store = await _authRepository.getStore(user.activeStoreId!);
+      } else {
+        if (database != null) await finishLocalWrites();
+        _clearBusinessState();
+      }
+    } catch (error) {
+      try {
+        await _authRepository.logout();
+      } catch (_) {}
+      _authRevision++;
+      _authReady = true;
+      _currentUser = null;
+      _currentStore = null;
+      _clearBusinessState();
+      if (!_disposed) notifyListeners();
+      if (error is StoreScopeBlockedException) {
+        throw AuthException(error.message);
+      }
+      rethrow;
+    }
     _authRevision++;
     _authReady = true;
+    _authRecoveryError = null;
     _currentUser = user;
     _role = user.role;
-    if (user.activeStoreId != null) {
-      if (database != null && FirebaseBootstrap.storeSyncEnabled) {
-        await database!.ensureStoreScope(user.activeStoreId!);
-      }
-      _currentStore = await _authRepository.getStore(user.activeStoreId!);
-    } else {
-      _currentStore = null;
-    }
+    _currentStore = store;
     if (database != null || _usesCloudDirectRepositories) {
       dataRevision++;
       _summaryDirty = true;
@@ -528,6 +574,36 @@ class AppSession extends ChangeNotifier {
     if (!_disposed) {
       notifyListeners();
     }
+  }
+
+  Future<void> _prepareStoreScope(String? storeId) async {
+    if (database == null || storeId == null) return;
+    await finishLocalWrites();
+    final changed = await database!.ensureStoreScope(
+      storeId,
+      allowCacheReset: allowStoreCacheReset,
+      protectLegacyData: allowStoreCacheReset,
+    );
+    if (changed) {
+      _clearBusinessState();
+      onInvalidateRemoteCaches?.call();
+    }
+    await loadLocalCart();
+  }
+
+  void _clearBusinessState() {
+    _localLoadVersion++;
+    _todayRevenue = 0;
+    _todayTransactionCount = 0;
+    _lowStockCount = 0;
+    _recentTransactions.clear();
+    _restoringCart = true;
+    try {
+      cart.clearCart();
+    } finally {
+      _restoringCart = false;
+    }
+    _cartReady = false;
   }
 
   @override
