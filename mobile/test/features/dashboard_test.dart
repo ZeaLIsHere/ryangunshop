@@ -18,6 +18,7 @@ import 'package:ryangunshop/features/catalog/model/catalog_product.dart';
 import 'package:ryangunshop/features/catalog/view/product_form_screen.dart';
 import 'package:ryangunshop/features/dashboard/model/dashboard_shortcut.dart';
 import 'package:ryangunshop/features/dashboard/view/dashboard_screen.dart';
+import 'package:ryangunshop/features/dashboard/view/owner_stock_alerts_screen.dart';
 import 'package:ryangunshop/features/dashboard/view/dashboard_components.dart';
 import 'package:ryangunshop/features/dashboard/sample/dashboard_sample.dart';
 import 'package:ryangunshop/core/widgets/app_card.dart';
@@ -62,6 +63,56 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('owner menerima pemberitahuan stok toko aktif pada 360 dp', (
+    tester,
+  ) async {
+    for (final product in [
+      const ProductRecord(
+        id: 'empty',
+        name: 'Beras Habis',
+        salePrice: 100,
+        stock: 0,
+        locationLabel: 'Rak sembako',
+      ),
+      const ProductRecord(
+        id: 'low',
+        name: 'Kopi Menipis',
+        salePrice: 100,
+        stock: 2,
+        lowStockThreshold: 3,
+        locationLabel: 'Rak minuman',
+      ),
+      const ProductRecord(
+        id: 'safe',
+        name: 'Teh Aman',
+        salePrice: 100,
+        stock: 5,
+        lowStockThreshold: 3,
+      ),
+    ]) {
+      await session.productRepository.save(product);
+    }
+    await host(tester);
+    await reveal(tester, 'Pemberitahuan stok');
+    expect(find.text('1 kosong · 1 menipis'), findsOneWidget);
+    await tester.tap(find.text('Pemberitahuan stok'));
+    await tester.pumpAndSettle();
+    expect(find.byType(OwnerStockAlertsScreen), findsOneWidget);
+    expect(find.text('Stok kosong (1)'), findsOneWidget);
+    expect(find.text('Stok menipis (1)'), findsOneWidget);
+    expect(find.text('Beras Habis'), findsOneWidget);
+    expect(find.text('Kopi Menipis'), findsOneWidget);
+    expect(find.text('Teh Aman'), findsNothing);
+    session.selectRole(UserRole.cashier);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Hanya pemilik dapat melihat pemberitahuan stok.'),
+      findsOneWidget,
+    );
+    expect(find.text('Beras Habis'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'cloud stock-only dan nota lama membarui dashboard tanpa today count berubah',

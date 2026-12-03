@@ -17,6 +17,23 @@ berjalan tanpa harus menebak dari riwayat commit.
 
 ## Kondisi terkini — 30 November 2026
 
+**Pemberitahuan stok owner — 3 Desember 2026 (`feat/ui-shell-owner-stock-alerts`, review).**
+
+- Beranda owner kini menampilkan kartu pemberitahuan dari katalog toko aktif:
+  jumlah stok kosong dan menipis mengikuti ambang per produk. Ketukan membuka
+  daftar rinci dengan aksi Kelola produk dan Muat ulang. Daftar tetap dapat
+  dibuka bila data laporan Beranda gagal dimuat.
+- Layar daftar memuat ulang saat akun, toko, atau revisi data berubah; kasir tidak
+  dapat membaca daftar. Kegagalan repository punya tindakan Coba lagi, sedangkan
+  cache saat pembacaan server gagal diberi keterangan jelas. Ini pemberitahuan saat
+  aplikasi dibuka, bukan push/notifikasi sistem Android di latar belakang.
+- Verifikasi: `flutter analyze --no-pub` bersih; test dashboard 12/12 lulus,
+  termasuk 360 dp dan skala teks 1,3. Uji penuh ulang 306/306 lulus; percobaan
+  pertama 305/306, kegagalan tunggal tidak berulang pada `--fail-fast`.
+  `flutter run -d emulator-5554 --no-pub --debug` dicoba, tetapi build Gradle
+  belum selesai setelah beberapa menit dan dihentikan; layar belum diverifikasi
+  visual di emulator. Review PR masih diperlukan.
+
 - **Integrasi Fullstack Firebase Auth, Multi-Toko & Undang Kasir selesai di kode:**
   - `FirebaseAuthRepository` menghubungkan registrasi/login Owner dan Kasir ke **Firebase Authentication** + dokumen Firestore (`users/{uid}`, `stores/{storeId}`, `stores/{storeId}/members/{uid}`, `cashier_invitations/{invitationId}`), dengan fallback `DriftAuthRepository` saat `FIREBASE_ENABLED=false`.
   - Pembedaan peran saat daftar: Owner wajib membuat toko, sementara Kasir mendaftar tanpa toko awal lalu menerima undangan dari Owner agar `activeStoreId` dan seluruh data toko (produk, stok, nota, monitor) otomatis mengikuti toko Owner.

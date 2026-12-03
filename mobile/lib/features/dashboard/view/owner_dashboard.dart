@@ -10,6 +10,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
 import '../model/dashboard_period.dart';
+import '../model/stock_alerts.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/sales_line_chart.dart';
 import '../../catalog/model/catalog_product.dart';
@@ -19,6 +20,7 @@ import '../../catalog/view/product_form_screen.dart';
 import '../model/dashboard_shortcut.dart';
 import '../../../core/session/completed_transaction.dart';
 import 'dashboard_components.dart';
+import 'owner_stock_alerts_screen.dart';
 import '../../monitor/view/monitor_screen.dart';
 
 typedef _DashboardData = ({
@@ -46,6 +48,8 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   Future<_DashboardData>? _data;
   int? _transactionCount;
   int? _dataRevision;
+  String? _storeId;
+  String? _userId;
   bool _adding = false;
   int _days = 7;
 
@@ -58,11 +62,17 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     final session = AppSessionScope.maybeOf(context);
     final count = session?.todayTransactionCount;
     final revision = session?.dataRevision;
+    final storeId = session?.activeStoreId;
+    final userId = session?.currentUser?.id;
     if (_data == null ||
         count != _transactionCount ||
-        revision != _dataRevision) {
+        revision != _dataRevision ||
+        storeId != _storeId ||
+        userId != _userId) {
       _dataRevision = revision;
       _transactionCount = count;
+      _storeId = storeId;
+      _userId = userId;
       _data = _load();
     }
   }
@@ -230,10 +240,16 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
                       'Data beranda gagal dimuat. Angka belum tersedia.',
                     ),
                     _action('Coba lagi', Icons.refresh, _reload),
+                    _action(
+                      'Pemberitahuan stok',
+                      Icons.notifications_outlined,
+                      () => _openManagement(const OwnerStockAlertsScreen()),
+                    ),
                   ],
                 );
               }
               final data = snapshot.data!;
+              final alerts = StockAlerts(data.products);
 
               final sold = <String, ({String name, int quantity, int gross})>{};
               for (final row in data.daily) {
@@ -265,6 +281,42 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
                     onPressed: () {
                       if (_owner) _shortcut(DashboardShortcut.reports);
                     },
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  AppCard(
+                    onTap: _owner
+                        ? () => _openManagement(const OwnerStockAlertsScreen())
+                        : null,
+                    child: Row(
+                      children: [
+                        Icon(
+                          alerts.count > 0
+                              ? Icons.notifications_active_outlined
+                              : Icons.notifications_none_outlined,
+                          color: alerts.count > 0
+                              ? AppColors.warning
+                              : AppColors.muted,
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Pemberitahuan stok',
+                                style: theme.textTheme.titleSmall,
+                              ),
+                              Text(
+                                alerts.count > 0
+                                    ? '${alerts.empty.length} kosong · ${alerts.low.length} menipis'
+                                    : 'Belum ada stok yang perlu perhatian',
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right),
+                      ],
+                    ),
                   ),
                   _heading('Penjualan harian'),
                   SalesLineChart(points: data.period.dailyTotals(data.daily)),
