@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../../app/routing/app_router.dart';
+import '../../../core/config/firebase_bootstrap.dart';
+import '../../../core/config/server_clock.dart';
 import '../../../core/session/app_session.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
@@ -134,7 +136,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
                           return;
                         }
                         final action = ChatAction(
-                          id: 'chat-${DateTime.now().microsecondsSinceEpoch}',
+                          id: 'chat-${ServerClock.now().microsecondsSinceEpoch}',
                           kind: 'prepare_product',
                           arguments: {},
                         );
@@ -178,10 +180,37 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
                                 onPressed: () {
                                   _viewModel.selectProduct(p.id);
                                   _inputController.text =
-                                      'Pilih produk ID ${p.id}. Jumlah: ';
+                                      'Pilih produk ${p.name} (ID ${p.id}) ';
                                 },
                                 child: Text(
                                   'Pilih ${p.name}\n${formatRupiah(p.salePrice)} • stok ${p.stock}',
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+            ),
+            ListenableBuilder(
+              listenable: _viewModel,
+              builder: (context, _) => _viewModel.transactionChoices.isEmpty
+                  ? const SizedBox.shrink()
+                  : SizedBox(
+                      height: 120,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          for (final tx in _viewModel.transactionChoices)
+                            Padding(
+                              padding: const EdgeInsets.all(AppSpacing.xs),
+                              child: OutlinedButton(
+                                onPressed: () {
+                                  _viewModel.selectTransaction(tx.id);
+                                  _inputController.text =
+                                      'Pilih transaksi ${tx.id}';
+                                },
+                                child: Text(
+                                  'Pilih ${tx.summaryTitle}\n${formatRupiah(tx.totalAmount)} • ${_formatTxTime(tx.createdAt)}',
                                 ),
                               ),
                             ),
@@ -226,28 +255,60 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
             Expanded(
               child: ListenableBuilder(
                 listenable: _viewModel,
-                builder: (context, _) => ListView.builder(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.all(AppSpacing.screen),
-                  itemCount:
-                      _viewModel.messages.length +
-                      _viewModel.actions.length +
-                      (_viewModel.isLoading ? 1 : 0),
-                  itemBuilder: (context, index) {
-                    if (index ==
-                            _viewModel.messages.length +
-                                _viewModel.actions.length &&
-                        _viewModel.isLoading) {
-                      return const _TypingBubble();
-                    }
-                    if (index >= _viewModel.messages.length) {
-                      final action = _viewModel
-                          .actions[index - _viewModel.messages.length];
-                      return _ActionCard(action: action, viewModel: _viewModel);
-                    }
-                    return _ChatBubble(message: _viewModel.messages[index]);
-                  },
-                ),
+                builder: (context, _) {
+                  final showStarters =
+                      _viewModel.messages.length == 1 &&
+                      _viewModel.actions.isEmpty &&
+                      !_viewModel.isLoading;
+                  final starterCount = showStarters ? 1 : 0;
+                  return ListView.builder(
+                    controller: _scrollController,
+                    padding: const EdgeInsets.all(AppSpacing.screen),
+                    itemCount:
+                        _viewModel.messages.length +
+                        starterCount +
+                        _viewModel.actions.length +
+                        (_viewModel.isLoading ? 1 : 0),
+                    itemBuilder: (context, index) {
+                      if (index ==
+                              _viewModel.messages.length +
+                                  starterCount +
+                                  _viewModel.actions.length &&
+                          _viewModel.isLoading) {
+                        return const _TypingBubble();
+                      }
+                      if (showStarters && index == 1) {
+                        return _StarterPrompts(
+                          isOwner:
+                              _viewModel.session?.role.canManageProducts ??
+                              false,
+                          onSendPrompt: (prompt) async {
+                            _viewModel.session =
+                                AppSessionScope.maybeOf(context);
+                            await _viewModel.send(prompt);
+                            if (mounted) _scrollToBottom();
+                          },
+                          onPrefillPrompt: (prefix) {
+                            _inputController.text = prefix;
+                            _inputController.selection = TextSelection.collapsed(
+                              offset: prefix.length,
+                            );
+                          },
+                        );
+                      }
+                      final actionOffset =
+                          _viewModel.messages.length + starterCount;
+                      if (index >= actionOffset) {
+                        final action = _viewModel.actions[index - actionOffset];
+                        return _ActionCard(action: action, viewModel: _viewModel);
+                      }
+                      final msgIndex = showStarters && index > 1
+                          ? index - 1
+                          : index;
+                      return _ChatBubble(message: _viewModel.messages[msgIndex]);
+                    },
+                  );
+                },
               ),
             ),
             // Bar Input
@@ -266,6 +327,68 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
   }
 }
 
+String _formatTxTime(DateTime time) {
+  final local = time.toLocal();
+  final d = local.day.toString().padLeft(2, '0');
+  final m = local.month.toString().padLeft(2, '0');
+  final hh = local.hour.toString().padLeft(2, '0');
+  final mm = local.minute.toString().padLeft(2, '0');
+  return '$d/$m $hh:$mm';
+}
+
+class _StarterPrompts extends StatelessWidget {
+  const _StarterPrompts({
+    required this.isOwner,
+    required this.onSendPrompt,
+    required this.onPrefillPrompt,
+  });
+
+  final bool isOwner;
+  final Future<void> Function(String prompt) onSendPrompt;
+  final ValueChanged<String> onPrefillPrompt;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+      child: Wrap(
+        spacing: AppSpacing.xs,
+        runSpacing: AppSpacing.xs,
+        children: [
+          ActionChip(
+            avatar: const Icon(Icons.analytics_outlined, size: 18),
+            label: const Text('Info & statistik toko'),
+            onPressed: () => onSendPrompt('Info toko'),
+          ),
+          ActionChip(
+            avatar: const Icon(Icons.school_outlined, size: 18),
+            label: const Text('Saran tingkatkan usaha'),
+            onPressed: () => onSendPrompt(
+              'Jadi mentor usaha dan beri saran untuk meningkatkan kualitas toko saya',
+            ),
+          ),
+          ActionChip(
+            avatar: const Icon(Icons.point_of_sale_outlined, size: 18),
+            label: const Text('Catat penjualan'),
+            onPressed: () => onPrefillPrompt('Terjual '),
+          ),
+          ActionChip(
+            avatar: const Icon(Icons.receipt_long_outlined, size: 18),
+            label: const Text('Hapus transaksi'),
+            onPressed: () => onPrefillPrompt('Hapus transaksi '),
+          ),
+          if (isOwner)
+            ActionChip(
+              avatar: const Icon(Icons.delete_sweep_outlined, size: 18),
+              label: const Text('Hapus produk'),
+              onPressed: () => onPrefillPrompt('Hapus produk '),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ActionCard extends StatelessWidget {
   const _ActionCard({required this.action, required this.viewModel});
   final ChatAction action;
@@ -273,8 +396,34 @@ class _ActionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final product = action.kind == 'prepare_product';
+    final kind = action.kind;
+    final isAddProduct = kind == 'prepare_product';
+    final isDeleteProduct = kind == 'prepare_delete_product';
+    final isDeleteTransaction = kind == 'prepare_delete_transaction';
+    final isOwnerAction = isAddProduct || isDeleteProduct;
+    final isDestructive = isDeleteProduct || isDeleteTransaction;
     final done = action.state == ChatActionState.success;
+    final restoreStock = action.arguments['restore_stock'] as bool? ?? true;
+
+    final isOnlineServer =
+        viewModel.session?.database == null &&
+        FirebaseBootstrap.isReady &&
+        FirebaseBootstrap.storeSyncEnabled;
+    final title = switch (kind) {
+      'prepare_product' => 'Konfirmasi produk baru',
+      'prepare_delete_product' => 'Konfirmasi hapus produk',
+      'prepare_delete_transaction' => 'Konfirmasi hapus transaksi',
+      _ => 'Draft penjualan',
+    };
+
+    final confirmLabel = switch (kind) {
+      'prepare_product' =>
+        isOnlineServer ? 'Simpan ke Server' : 'Konfirmasi simpan lokal',
+      'prepare_delete_product' => 'Hapus Produk',
+      'prepare_delete_transaction' => 'Hapus Transaksi',
+      _ => 'Catat Transaksi',
+    };
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.md),
@@ -282,10 +431,10 @@ class _ActionCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              product ? 'Konfirmasi produk baru' : 'Draft penjualan',
+              title,
               style: Theme.of(context).textTheme.titleMedium,
             ),
-            if (product) ...[
+            if (isAddProduct) ...[
               Text('${action.product?.name ?? action.arguments['name']}'),
               Text(
                 'Harga jual: ${formatRupiah(action.product?.salePrice ?? 0)}',
@@ -298,6 +447,39 @@ class _ActionCard extends StatelessWidget {
               ),
               const Text('Lokasi: Belum ditentukan • Ambang stok menipis: 5'),
               Text('Barcode: ${action.arguments['barcode'] ?? 'Tidak diisi'}'),
+            ] else if (isDeleteProduct) ...[
+              Text('${action.product?.name ?? action.arguments['product_id']}'),
+              if (action.product != null) ...[
+                Text('Harga jual: ${formatRupiah(action.product!.salePrice)}'),
+                Text(
+                  'Stok tersisa: ${action.product!.stock} ${action.product!.unit} • ${action.product!.category}',
+                ),
+              ],
+              if (!done)
+                const Text(
+                  'Produk akan dihapus dari katalog perangkat setelah Anda menekan Hapus Produk.',
+                ),
+            ] else if (isDeleteTransaction) ...[
+              Text(
+                'Nota: ${action.transaction?.id ?? action.arguments['transaction_id']}',
+              ),
+              if (action.transaction != null) ...[
+                Text('Waktu: ${_formatTxTime(action.transaction!.createdAt)}'),
+                for (final item in action.transaction!.items)
+                  Text(
+                    '${item.productName} × ${item.quantity} @ ${formatRupiah(item.unitPrice)}',
+                  ),
+                Text('Total: ${formatRupiah(action.transaction!.totalAmount)}'),
+              ],
+              Text(
+                restoreStock
+                    ? 'Stok barang pada nota akan dikembalikan ke katalog.'
+                    : 'Stok barang di katalog tidak akan diubah.',
+              ),
+              if (!done)
+                const Text(
+                  'Nota tidak akan dihapus sebelum Anda menekan Hapus Transaksi.',
+                ),
             ] else ...[
               for (var i = 0; i < action.products.length; i++)
                 Text(
@@ -328,8 +510,20 @@ class _ActionCard extends StatelessWidget {
               ),
             if (done)
               Text(
-                product
+                isOnlineServer
+                    ? isAddProduct
+                          ? 'Tersimpan langsung di server toko.'
+                          : isDeleteProduct
+                          ? 'Produk dihapus dari server toko.'
+                          : isDeleteTransaction
+                          ? 'Transaksi dihapus dari server toko.'
+                          : 'Transaksi tercatat langsung di server toko.'
+                    : isAddProduct
                     ? 'Tersimpan lokal. Status cloud terpisah, belum dikonfirmasi.'
+                    : isDeleteProduct
+                    ? 'Produk dihapus dari perangkat. Status cloud terpisah, belum dikonfirmasi.'
+                    : isDeleteTransaction
+                    ? 'Transaksi dihapus dari perangkat. Status cloud terpisah, belum dikonfirmasi.'
                     : viewModel.session?.database != null
                     ? 'Transaksi tercatat di perangkat. Status cloud terpisah, belum dikonfirmasi.'
                     : 'Transaksi tercatat sementara di memori. Hilang saat aplikasi ditutup; belum tersimpan di perangkat.',
@@ -339,26 +533,31 @@ class _ActionCard extends StatelessWidget {
             if (action.state == ChatActionState.saving)
               const LinearProgressIndicator(),
             if (action.editable &&
-                (!product ||
+                (!isOwnerAction ||
                     (AppSessionScope.maybeOf(context)?.role.canManageProducts ??
                         false))) ...[
-              TextButton(
-                onPressed: () async {
-                  await showDialog<bool>(
-                    context: context,
-                    builder: (_) =>
-                        _DraftEditor(action: action, viewModel: viewModel),
-                  );
-                },
-                child: const Text('Edit draft'),
-              ),
+              if (!isDeleteProduct)
+                TextButton(
+                  onPressed: () async {
+                    await showDialog<bool>(
+                      context: context,
+                      builder: (_) =>
+                          _DraftEditor(action: action, viewModel: viewModel),
+                    );
+                  },
+                  child: const Text('Edit draft'),
+                ),
               FilledButton(
+                style: isDestructive
+                    ? FilledButton.styleFrom(
+                        backgroundColor: AppColors.error,
+                        foregroundColor: AppColors.surface,
+                      )
+                    : null,
                 onPressed: () async {
                   await viewModel.confirmAction(action);
                 },
-                child: Text(
-                  product ? 'Konfirmasi simpan lokal' : 'Catat Transaksi',
-                ),
+                child: Text(confirmLabel),
               ),
               TextButton(
                 onPressed: () => viewModel.cancelAction(action),
@@ -384,7 +583,11 @@ class _DraftEditorState extends State<_DraftEditor> {
   final fields = <String, TextEditingController>{};
   String? error;
   bool busy = false;
+  bool _restoreStock = true;
   bool get product => widget.action.kind == 'prepare_product';
+  bool get deleteTransaction =>
+      widget.action.kind == 'prepare_delete_transaction';
+
   @override
   void initState() {
     super.initState();
@@ -401,6 +604,8 @@ class _DraftEditorState extends State<_DraftEditor> {
       ]) {
         fields[key] = TextEditingController(text: args[key]?.toString() ?? '');
       }
+    } else if (deleteTransaction) {
+      _restoreStock = args['restore_stock'] as bool? ?? true;
     } else {
       final items = args['items'] as List;
       for (var i = 0; i < items.length; i++) {
@@ -444,18 +649,28 @@ class _DraftEditorState extends State<_DraftEditor> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final entry in fields.entries)
-              Padding(
-                padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                child: TextField(
-                  controller: entry.value,
-                  decoration: InputDecoration(
-                    labelText:
-                        labels[entry.key] ??
-                        'Jumlah ${widget.action.products[int.parse(entry.key.substring(4))].name}',
+            if (deleteTransaction)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Kembalikan stok produk ke katalog'),
+                value: _restoreStock,
+                onChanged: busy
+                    ? null
+                    : (value) => setState(() => _restoreStock = value),
+              )
+            else
+              for (final entry in fields.entries)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                  child: TextField(
+                    controller: entry.value,
+                    decoration: InputDecoration(
+                      labelText:
+                          labels[entry.key] ??
+                          'Jumlah ${widget.action.products[int.parse(entry.key.substring(4))].name}',
+                    ),
                   ),
                 ),
-              ),
             if (product)
               const Text(
                 'Lokasi: Belum ditentukan. Ambang stok menipis: 5. Satuan: bungkus, botol, kotak, pcs, kg, sachet, kaleng.',
@@ -492,6 +707,10 @@ class _DraftEditorState extends State<_DraftEditor> {
                           ? int.tryParse(text)
                           : text;
                     }
+                  } else if (deleteTransaction) {
+                    args['transaction_id'] =
+                        widget.action.arguments['transaction_id'];
+                    args['restore_stock'] = _restoreStock;
                   } else {
                     final items = widget.action.arguments['items'] as List;
                     args['items'] = [
@@ -749,7 +968,7 @@ class _InputBar extends StatelessWidget {
               decoration: InputDecoration(
                 hintText: isLoading
                     ? 'Menunggu balasan…'
-                    : 'Tambah produk atau catat penjualan…',
+                    : 'Tanya info toko, kelola data, atau minta saran…',
                 isDense: true,
               ),
             ),

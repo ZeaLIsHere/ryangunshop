@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import '../config/server_clock.dart';
 import '../data/app_database.dart';
 import '../data/cart_draft_repository.dart';
 import '../data/drift_product_repository.dart';
@@ -155,7 +156,6 @@ class AppSession extends ChangeNotifier {
   /// Memicu pembaruan ringkasan dan UI setelah perubahan data cloud langsung.
   void notifyCloudDataChanged() {
     if (_disposed) return;
-    onInvalidateRemoteCaches?.call();
     dataRevision++;
     _summaryDirty = true;
     unawaited(loadLocalSummary(refreshCloud: false));
@@ -185,13 +185,26 @@ class AppSession extends ChangeNotifier {
   bool get isLocalCartLoadFailed => _cartLoadFailed;
   bool get isLocalCartSaveFailed => _cartSaveFailed;
 
-  Future<void> loadLocalCart() {
-    if (database == null || _disposed || _cartReady) {
-      return Future<void>.value();
+  Future<void> loadLocalCart({bool force = false}) async {
+    if (database == null || _disposed) {
+      return;
     }
-    return _cartLoadFuture ??= _readLocalCart().whenComplete(() {
-      _cartLoadFuture = null;
-    });
+    if (_cartReady && !force) {
+      return;
+    }
+    if (_cartLoadFuture != null) {
+      await _cartLoadFuture;
+      if (!force || _disposed) return;
+    }
+    final future = _readLocalCart();
+    _cartLoadFuture = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_cartLoadFuture, future)) {
+        _cartLoadFuture = null;
+      }
+    }
   }
 
   Future<void> _readLocalCart() async {
@@ -289,6 +302,12 @@ class AppSession extends ChangeNotifier {
     if (!_canReadCloud) return;
     if (force) {
       onInvalidateRemoteCaches?.call();
+      if (_usesCloudDirectRepositories) {
+        dataRevision++;
+        _summaryDirty = true;
+        await loadLocalSummary(refreshCloud: true);
+        return;
+      }
     }
     await cloudReadThrough?.refresh(force: force);
   }
@@ -317,7 +336,7 @@ class AppSession extends ChangeNotifier {
     final version = ++_localLoadVersion;
     try {
       final results = await Future.wait<Object>([
-        source.summaryForDay(DateTime.now()),
+        source.summaryForDay(ServerClock.now()),
         source.listRecent(limit: 20),
         products.listProducts(),
       ]);
@@ -334,15 +353,18 @@ class AppSession extends ChangeNotifier {
         ..clear()
         ..addAll(
           recent.map(
-            (row) => CompletedTransaction(
-              id: row.id,
-              timeLabel:
-                  '${row.createdAt.hour.toString().padLeft(2, '0')}:${row.createdAt.minute.toString().padLeft(2, '0')} WIB',
-              title: row.summaryTitle,
-              amount: row.totalAmount,
-              itemCount: row.itemCount,
-              paymentMethod: row.paymentMethod == 'qris' ? 'QRIS' : 'Tunai',
-            ),
+            (row) {
+              final localTime = row.createdAt.toLocal();
+              return CompletedTransaction(
+                id: row.id,
+                timeLabel:
+                    '${localTime.hour.toString().padLeft(2, '0')}:${localTime.minute.toString().padLeft(2, '0')} WIB',
+                title: row.summaryTitle,
+                amount: row.totalAmount,
+                itemCount: row.itemCount,
+                paymentMethod: row.paymentMethod == 'qris' ? 'QRIS' : 'Tunai',
+              );
+            },
           ),
         );
       notifyListeners();
@@ -370,7 +392,7 @@ class AppSession extends ChangeNotifier {
   }) {
     _todayRevenue += totalAmount;
     _todayTransactionCount += 1;
-    final now = DateTime.now();
+    final now = ServerClock.now();
     final timeStr =
         '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')} WIB';
     final trxId = 'TRX-${9482 + _recentTransactions.length - 3}';
@@ -455,6 +477,13 @@ class AppSession extends ChangeNotifier {
       _currentUser = null;
       _currentStore = null;
       _clearBusinessState();
+    } on AuthException catch (error) {
+      if (_authRevision == revision) {
+        _authRecoveryError = error.message;
+        _currentUser = null;
+        _currentStore = null;
+        _clearBusinessState();
+      }
     } catch (_) {
       if (_authRevision == revision) {
         _currentUser = null;
@@ -588,7 +617,7 @@ class AppSession extends ChangeNotifier {
       _clearBusinessState();
       onInvalidateRemoteCaches?.call();
     }
-    await loadLocalCart();
+    await loadLocalCart(force: true);
   }
 
   void _clearBusinessState() {
@@ -603,7 +632,6 @@ class AppSession extends ChangeNotifier {
     } finally {
       _restoringCart = false;
     }
-    _cartReady = false;
   }
 
   @override

@@ -191,12 +191,24 @@ abstract final class FirestoreSchema {
     };
   }
 
+  /// Dokumen nota penjualan yang sudah dihapus (*soft delete*).
+  static Map<String, Object?> transactionDeletionDocument({
+    required DateTime deletedAt,
+  }) => {
+    'schemaVersion': version,
+    'deletedAt': deletedAt.millisecondsSinceEpoch,
+    'updatedAt': deletedAt.millisecondsSinceEpoch,
+  };
+
   /// Membaca dokumen nota kembali menjadi [TransactionRecord].
   static TransactionRecord transactionFromDocument(
     String id,
     Map<String, Object?> data,
   ) {
     validateDocument(id, data);
+    if (data['deletedAt'] != null) {
+      throw const FormatException('Transaksi sudah dihapus');
+    }
     final items = soldItemsFromDocument(data);
     final total = _integer(data['totalAmount'], minimum: 1);
     final discount = _integer(data['discountAmount']);

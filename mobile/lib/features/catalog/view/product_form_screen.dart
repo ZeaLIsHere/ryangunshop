@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../../../core/config/server_clock.dart';
 import '../../../core/session/app_session.dart';
 
 import '../../../core/theme/app_colors.dart';
@@ -109,7 +110,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   void _generateBarcode() {
     final id =
         widget.initialProduct?.id ??
-        'prod-${DateTime.now().microsecondsSinceEpoch}';
+        'prod-${ServerClock.now().microsecondsSinceEpoch}';
     final used = widget.existingProducts
         .map((p) => p.barcode)
         .whereType<String>()
@@ -219,7 +220,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     final product = CatalogProduct(
       id:
           widget.initialProduct?.id ??
-          'prod-${DateTime.now().microsecondsSinceEpoch}',
+          'prod-${ServerClock.now().microsecondsSinceEpoch}',
       name: _nameController.text.trim(),
       price: int.parse(_priceController.text.trim()),
       stock: int.parse(_stockController.text.trim()),
@@ -402,7 +403,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                             tooltip: 'Generate Barcode Otomatis',
                             onPressed: () {
                               final generated =
-                                  'RG-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+                                  'RG-${ServerClock.now().millisecondsSinceEpoch.toString().substring(7)}';
                               _barcodeController.text = generated;
                             },
                           ),

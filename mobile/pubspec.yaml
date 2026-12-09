@@ -1,7 +1,7 @@
 name: ryangunshop
 description: "Aplikasi kasir dan pengelolaan warung RyanGunshop untuk Android."
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ^3.13.2

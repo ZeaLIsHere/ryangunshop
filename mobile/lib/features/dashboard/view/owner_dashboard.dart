@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../app/routing/app_router.dart';
+import '../../../core/config/server_clock.dart';
 import '../../../core/data/product_record.dart';
 import '../../../core/data/transaction_repository.dart' as db;
 import '../../../core/format/rupiah.dart';
@@ -81,7 +82,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     final session = AppSessionScope.maybeOf(context);
     if (session == null) throw StateError('Sesi belum tersedia');
     final products = await session.productRepository.listProducts();
-    final period = DashboardPeriod(DateTime.now(), _days);
+    final period = DashboardPeriod(ServerClock.now(), _days);
     final daily = await session.transactionRepository.listForPeriod(
       period.start,
       period.end,
@@ -472,7 +473,9 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
                   const SizedBox(height: AppSpacing.sm),
                   Builder(
                     builder: (context) {
-                      final now = DateTime.now();
+                      final now = ServerClock.now().add(
+                        const Duration(seconds: 5),
+                      );
                       final sourceRows = data.recent.isNotEmpty
                           ? data.recent
                           : data.daily;

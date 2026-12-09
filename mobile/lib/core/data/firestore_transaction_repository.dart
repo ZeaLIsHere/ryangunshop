@@ -1,11 +1,14 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../config/server_clock.dart';
 import 'app_database.dart' show CheckoutLine;
 import 'sync/firestore_schema.dart';
 import 'transaction_repository.dart';
 
-/// Sumber transaksi cloud langsung via Firestore dengan cache sesi singkat
-/// (dipakai pada platform tanpa SQLite seperti Web agar navigasi tetap instan).
+/// Sumber transaksi cloud langsung via Firestore dengan sinkronisasi real-time
+/// (`snapshots()`) per toko aktif agar nota langsung muncul lintas perangkat.
 class FirestoreTransactionRepository implements TransactionRepository {
   FirestoreTransactionRepository({
     required this.firestore,
@@ -13,7 +16,9 @@ class FirestoreTransactionRepository implements TransactionRepository {
     this.onChanged,
     this.cacheTtl = const Duration(seconds: 15),
     DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+  }) : _now = now ?? ServerClock.now;
+
+  static const int _streamLimit = 300;
 
   final FirebaseFirestore firestore;
   final String? Function() resolveStoreId;
@@ -23,12 +28,112 @@ class FirestoreTransactionRepository implements TransactionRepository {
 
   final Map<String, ({List<TransactionRecord> records, DateTime expiresAt})>
       _periodCache = {};
-  final Map<int, ({String storeId, List<TransactionRecord> records, DateTime expiresAt})>
-      _recentCache = {};
+
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _subscription;
+  String? _listeningStoreId;
+  List<TransactionRecord>? _liveRecent;
+  int _rawDocCount = 0;
+  bool _hasLiveSnapshot = false;
+  Object? _lastStreamError;
+  Completer<List<TransactionRecord>>? _initialLoad;
+  bool _disposed = false;
 
   void invalidateCache() {
     _periodCache.clear();
-    _recentCache.clear();
+  }
+
+  /// Memulai atau memperbarui listener real-time Firestore untuk [storeId].
+  void syncStore(String? storeId) {
+    if (_disposed) return;
+    final cleanId = storeId?.trim();
+    if (cleanId == null || cleanId.isEmpty) {
+      stopSync();
+      return;
+    }
+    if (_listeningStoreId == cleanId && _subscription != null) return;
+    _startListener(cleanId);
+  }
+
+  void stopSync() {
+    unawaited(_subscription?.cancel());
+    _subscription = null;
+    _listeningStoreId = null;
+    _liveRecent = null;
+    _rawDocCount = 0;
+    _hasLiveSnapshot = false;
+    _lastStreamError = null;
+    final pending = _initialLoad;
+    if (pending != null && !pending.isCompleted) {
+      pending.complete(const []);
+    }
+    _initialLoad = null;
+    invalidateCache();
+  }
+
+  void _startListener(String storeId) {
+    unawaited(_subscription?.cancel());
+    _subscription = null;
+    _listeningStoreId = storeId;
+    _liveRecent = null;
+    _rawDocCount = 0;
+    _hasLiveSnapshot = false;
+    _lastStreamError = null;
+    invalidateCache();
+    final completer = Completer<List<TransactionRecord>>();
+    _initialLoad = completer;
+
+    _subscription = firestore
+        .collection(FirestoreSchema.transactionsPath(storeId))
+        .orderBy('createdAt', descending: true)
+        .limit(_streamLimit)
+        .snapshots()
+        .listen(
+          (snap) {
+            if (_disposed || _listeningStoreId != storeId) return;
+            _rawDocCount = snap.docs.length;
+            final records = _parseSnapshot(snap);
+            _liveRecent = records;
+            _hasLiveSnapshot = true;
+            _lastStreamError = null;
+            invalidateCache();
+            if (!completer.isCompleted) {
+              completer.complete(records);
+            }
+            onChanged?.call();
+          },
+          onError: (Object error) {
+            if (_disposed || _listeningStoreId != storeId) return;
+            _lastStreamError = error;
+            _hasLiveSnapshot = false;
+            if (!completer.isCompleted) {
+              completer.completeError(error);
+            }
+          },
+        );
+  }
+
+  List<TransactionRecord> _parseSnapshot(
+    QuerySnapshot<Map<String, dynamic>> snap,
+  ) {
+    final records = <TransactionRecord>[];
+    for (final doc in snap.docs) {
+      final raw = doc.data();
+      if (raw['deletedAt'] != null) continue;
+      final data = raw['createdAt'] == null
+          ? {...raw, 'createdAt': Timestamp.fromDate(_now())}
+          : raw;
+      try {
+        records.add(FirestoreSchema.transactionFromDocument(doc.id, data));
+      } catch (_) {}
+    }
+    return List<TransactionRecord>.unmodifiable(records);
+  }
+
+  bool _streamCoversPeriod(DateTime start) {
+    if (!_hasLiveSnapshot || _liveRecent == null) return false;
+    if (_rawDocCount < _streamLimit) return true;
+    if (_liveRecent!.isEmpty) return true;
+    return !_liveRecent!.last.createdAt.isAfter(start);
   }
 
   @override
@@ -76,7 +181,7 @@ class FirestoreTransactionRepository implements TransactionRepository {
     final txRef = firestore.doc(
       FirestoreSchema.transactionPath(storeId, transactionId),
     );
-    final now = DateTime.now();
+    final now = _now();
 
     await firestore.runTransaction((tx) async {
       final existingTx = await tx.get(txRef);
@@ -123,7 +228,7 @@ class FirestoreTransactionRepository implements TransactionRepository {
       for (final entry in stockUpdates.entries) {
         tx.update(entry.key, {
           'stock': entry.value,
-          'updatedAt': Timestamp.fromDate(now),
+          'updatedAt': FieldValue.serverTimestamp(),
         });
       }
 
@@ -142,12 +247,11 @@ class FirestoreTransactionRepository implements TransactionRepository {
         itemCount: itemCount,
         summaryTitle: title,
       );
-      tx.set(
-        txRef,
-        FirestoreSchema.withFirestoreTimestamps(
-          FirestoreSchema.transactionDocument(record, soldItems),
-        ),
+      final payload = FirestoreSchema.withFirestoreTimestamps(
+        FirestoreSchema.transactionDocument(record, soldItems),
       );
+      payload['createdAt'] = FieldValue.serverTimestamp();
+      tx.set(txRef, payload);
     });
 
     invalidateCache();
@@ -158,39 +262,109 @@ class FirestoreTransactionRepository implements TransactionRepository {
   Future<TransactionRecord?> findById(String id) async {
     final storeId = resolveStoreId();
     if (storeId == null || storeId.isEmpty) return null;
+    if (_hasLiveSnapshot && _listeningStoreId == storeId && _liveRecent != null) {
+      for (final record in _liveRecent!) {
+        if (record.id == id) return record;
+      }
+      if (_rawDocCount < _streamLimit) return null;
+    }
     final doc = await firestore
         .doc(FirestoreSchema.transactionPath(storeId, id))
-        .get();
+        .get(const GetOptions(source: Source.server));
     final data = doc.data();
-    if (!doc.exists || data == null) return null;
-    return FirestoreSchema.transactionFromDocument(doc.id, data);
+    if (!doc.exists || data == null || data['deletedAt'] != null) return null;
+    final normalized = data['createdAt'] == null
+        ? {...data, 'createdAt': Timestamp.fromDate(_now())}
+        : data;
+    return FirestoreSchema.transactionFromDocument(doc.id, normalized);
+  }
+
+  @override
+  Future<void> deleteTransaction(
+    String id, {
+    bool restoreStock = true,
+  }) async {
+    final storeId = _requireStoreId();
+    final txRef = firestore.doc(FirestoreSchema.transactionPath(storeId, id));
+
+    await firestore.runTransaction((tx) async {
+      final doc = await tx.get(txRef);
+      final data = doc.data();
+      if (!doc.exists || data == null || data['deletedAt'] != null) return;
+
+      if (restoreStock) {
+        final rawItems = data['items'];
+        if (rawItems is List && rawItems.isNotEmpty) {
+          final items = FirestoreSchema.soldItemsFromDocument(data);
+          final prodRefs = [
+            for (final item in items)
+              firestore.doc(
+                FirestoreSchema.productPath(storeId, item.productId),
+              ),
+          ];
+          final prodDocs = await Future.wait(prodRefs.map(tx.get));
+          for (var i = 0; i < items.length; i++) {
+            final prodDoc = prodDocs[i];
+            final prodData = prodDoc.data();
+            if (!prodDoc.exists ||
+                prodData == null ||
+                prodData['deletedAt'] != null) {
+              continue;
+            }
+            final product = FirestoreSchema.productFromDocument(
+              prodDoc.id,
+              prodData,
+            );
+            tx.update(prodDoc.reference, {
+              'stock': product.stock + items[i].quantity,
+              'updatedAt': FieldValue.serverTimestamp(),
+            });
+          }
+        }
+      }
+
+      tx.set(
+        txRef,
+        {
+          'schemaVersion': FirestoreSchema.version,
+          'deletedAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        },
+        SetOptions(merge: true),
+      );
+    });
+
+    invalidateCache();
+    onChanged?.call();
   }
 
   @override
   Future<List<TransactionRecord>> listRecent({int limit = 20}) async {
     final storeId = resolveStoreId();
     if (storeId == null || storeId.isEmpty) return const [];
-    final cached = _recentCache[limit];
-    if (cached != null &&
-        cached.storeId == storeId &&
-        _now().isBefore(cached.expiresAt)) {
-      return cached.records;
+    if (_hasLiveSnapshot &&
+        _listeningStoreId == storeId &&
+        _liveRecent != null &&
+        limit <= _streamLimit) {
+      return _liveRecent!.take(limit).toList(growable: false);
+    }
+    syncStore(storeId);
+    final pending = _initialLoad;
+    if (pending != null &&
+        !pending.isCompleted &&
+        limit <= _streamLimit &&
+        _lastStreamError == null) {
+      try {
+        final records = await pending.future.timeout(const Duration(seconds: 8));
+        return records.take(limit).toList(growable: false);
+      } catch (_) {}
     }
     final snap = await firestore
         .collection(FirestoreSchema.transactionsPath(storeId))
         .orderBy('createdAt', descending: true)
         .limit(limit)
-        .get();
-    final records = List<TransactionRecord>.unmodifiable([
-      for (final doc in snap.docs)
-        FirestoreSchema.transactionFromDocument(doc.id, doc.data()),
-    ]);
-    _recentCache[limit] = (
-      storeId: storeId,
-      records: records,
-      expiresAt: _now().add(cacheTtl),
-    );
-    return records;
+        .get(const GetOptions(source: Source.server));
+    return _parseSnapshot(snap);
   }
 
   @override
@@ -211,6 +385,23 @@ class FirestoreTransactionRepository implements TransactionRepository {
     }
     final storeId = resolveStoreId();
     if (storeId == null || storeId.isEmpty) return const [];
+
+    syncStore(storeId);
+    final pending = _initialLoad;
+    if (pending != null && !pending.isCompleted && _lastStreamError == null) {
+      try {
+        await pending.future.timeout(const Duration(seconds: 8));
+      } catch (_) {}
+    }
+
+    if (_listeningStoreId == storeId && _streamCoversPeriod(start)) {
+      return List<TransactionRecord>.unmodifiable([
+        for (final tx in _liveRecent!)
+          if (!tx.createdAt.isBefore(start) && tx.createdAt.isBefore(endExclusive))
+            tx,
+      ]);
+    }
+
     final cacheKey =
         '$storeId:${start.millisecondsSinceEpoch}:${endExclusive.millisecondsSinceEpoch}';
     final cached = _periodCache[cacheKey];
@@ -222,11 +413,8 @@ class FirestoreTransactionRepository implements TransactionRepository {
         .where('createdAt', isGreaterThanOrEqualTo: Timestamp.fromDate(start))
         .where('createdAt', isLessThan: Timestamp.fromDate(endExclusive))
         .orderBy('createdAt', descending: true)
-        .get();
-    final records = List<TransactionRecord>.unmodifiable([
-      for (final doc in snap.docs)
-        FirestoreSchema.transactionFromDocument(doc.id, doc.data()),
-    ]);
+        .get(const GetOptions(source: Source.server));
+    final records = _parseSnapshot(snap);
     _periodCache[cacheKey] = (
       records: records,
       expiresAt: _now().add(cacheTtl),
@@ -247,5 +435,10 @@ class FirestoreTransactionRepository implements TransactionRepository {
       throw StateError('Belum ada toko aktif untuk mencatat transaksi.');
     }
     return storeId;
+  }
+
+  void dispose() {
+    _disposed = true;
+    stopSync();
   }
 }

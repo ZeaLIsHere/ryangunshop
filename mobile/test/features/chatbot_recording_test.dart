@@ -59,8 +59,10 @@ class LostResultSession extends AppSession {
 
 class FailedSummaryModel extends ChatbotViewModel {
   @override
-  Future<Map<String, Object?>> storeSummary() async =>
-      throw StateError('Summary unavailable');
+  Future<Map<String, Object?>> storeSummary({
+    String scope = 'all',
+    int days = 1,
+  }) async => throw StateError('Summary unavailable');
 }
 
 void main() {

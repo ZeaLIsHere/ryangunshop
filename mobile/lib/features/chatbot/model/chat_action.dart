@@ -1,4 +1,5 @@
 import '../../../core/data/product_record.dart';
+import '../../../core/data/transaction_repository.dart';
 
 enum ChatActionState { pending, saving, success, failure, cancelled }
 
@@ -11,6 +12,7 @@ class ChatAction {
   String? error;
   ProductRecord? product;
   List<ProductRecord> products = [];
+  TransactionRecord? transaction;
   int subtotal = 0;
   int total = 0;
   int? change;

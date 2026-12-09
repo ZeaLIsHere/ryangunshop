@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -37,6 +38,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
   String? _remoteLayoutToken;
   int _remoteLayoutRevision = 0;
   Set<String> _remoteAssignedProductIds = <String>{};
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
+  _layoutSubscription;
+  String? _layoutListeningStoreId;
 
   bool get _owner =>
       mounted && AppSessionScope.of(context).role.canManageProducts;
@@ -127,6 +131,13 @@ class _MonitorScreenState extends State<MonitorScreen> {
         canEdit: () => _owner,
       );
       _model!.load();
+      _ensureLayoutListener(session.activeStoreId!);
+    } else if (db == null &&
+        _owner &&
+        FirebaseBootstrap.isReady &&
+        FirebaseBootstrap.storeSyncEnabled &&
+        session.activeStoreId != null) {
+      _ensureLayoutListener(session.activeStoreId!);
     }
     if (_model != null && _dataRevision != session.dataRevision) {
       _dataRevision = session.dataRevision;
@@ -153,8 +164,28 @@ class _MonitorScreenState extends State<MonitorScreen> {
     }
   }
 
+  void _ensureLayoutListener(String storeId) {
+    if (_layoutListeningStoreId == storeId && _layoutSubscription != null) {
+      return;
+    }
+    unawaited(_layoutSubscription?.cancel());
+    _layoutListeningStoreId = storeId;
+    _layoutSubscription = FirebaseFirestore.instance
+        .doc('stores/$storeId/layouts/main')
+        .snapshots()
+        .listen((snap) {
+          if (!mounted || _model == null) return;
+          final token = snap.data()?['token'] as String?;
+          if (token != null && token == _remoteLayoutToken) return;
+          if (!_model!.editing && !_model!.saving) {
+            _model!.load();
+          }
+        }, onError: (_) {});
+  }
+
   @override
   void dispose() {
+    unawaited(_layoutSubscription?.cancel());
     if (widget.viewModel == null) _model?.dispose();
     super.dispose();
   }

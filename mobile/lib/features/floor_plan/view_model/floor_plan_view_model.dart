@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../core/config/server_clock.dart';
 import '../model/fixture_item.dart';
 import '../sample/floor_plan_sample.dart';
 
@@ -115,7 +116,7 @@ class FloorPlanViewModel extends ChangeNotifier {
     }
     const offset = 0.03;
     final fixture = _fixtures[index];
-    final newId = 'fixture-${DateTime.now().microsecondsSinceEpoch}';
+    final newId = 'fixture-${ServerClock.now().microsecondsSinceEpoch}';
     _fixtures.add(
       fixture.copyWith(
         id: newId,
@@ -150,7 +151,7 @@ class FloorPlanViewModel extends ChangeNotifier {
     double width = 0.25,
     double height = 0.2,
   }) {
-    final newId = 'fixture-${DateTime.now().millisecondsSinceEpoch}';
+    final newId = 'fixture-${ServerClock.now().millisecondsSinceEpoch}';
     _fixtures.add(
       FixtureItem(
         id: newId,

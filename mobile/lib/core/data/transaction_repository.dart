@@ -75,6 +75,8 @@ abstract interface class TransactionRepository {
 
   Future<TransactionRecord?> findById(String id);
 
+  Future<void> deleteTransaction(String id, {bool restoreStock = true});
+
   Future<List<TransactionRecord>> listRecent({int limit = 20});
 
   /// Semua nota pada [tengah malam, tengah malam berikutnya) waktu perangkat.
@@ -134,6 +136,25 @@ class DriftTransactionRepository implements TransactionRepository {
       database.transactions,
     )..where((row) => row.id.equals(id))).getSingleOrNull();
     if (row == null) return null;
+    final itemRows = await (database.select(
+      database.transactionItems,
+    )..where((item) => item.transactionId.equals(row.id))).get();
+    final items = List<TransactionItemSnapshot>.unmodifiable([
+      for (final item in itemRows)
+        TransactionItemSnapshot(
+          productId: item.productId,
+          productName: item.productName,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          subtotal: item.subtotal,
+        ),
+    ]);
+    final totalQty = items.fold<int>(0, (sum, item) => sum + item.quantity);
+    final title = items.isEmpty
+        ? 'Nota tunai'
+        : (items.length == 1
+              ? items.first.productName
+              : '${items.first.productName} (+${items.length - 1} item)');
     return TransactionRecord(
       id: row.id,
       createdAt: row.createdAt,
@@ -142,6 +163,63 @@ class DriftTransactionRepository implements TransactionRepository {
       paymentMethod: row.paymentMethod,
       cashReceived: row.cashReceived,
       changeAmount: row.changeAmount,
+      itemCount: totalQty,
+      summaryTitle: title,
+      items: items,
+    );
+  }
+
+  @override
+  Future<void> deleteTransaction(
+    String id, {
+    bool restoreStock = true,
+  }) async {
+    final syncQueue = queue;
+    final deletedAt = DateTime.now();
+    await database.deleteTransactionAndRestoreStock(
+      id,
+      restoreStock: restoreStock,
+      afterWrite: syncQueue == null
+          ? null
+          : (restoredProducts) async {
+              for (final product in restoredProducts) {
+                await syncQueue.enqueue(
+                  OutboxEntry(
+                    entity: SyncEntityType.product,
+                    entityId: product.id,
+                    operation: SyncOperation.upsert,
+                    payload: FirestoreSchema.productDocument(
+                      ProductRecord(
+                        id: product.id,
+                        barcode: product.barcode,
+                        name: product.name,
+                        salePrice: product.salePrice,
+                        costPrice: product.costPrice,
+                        stock: product.stock,
+                        category: product.category,
+                        unit: product.unit,
+                        fixtureId: product.fixtureId,
+                        locationLabel: product.locationLabel,
+                        lowStockThreshold: product.lowStockThreshold,
+                      ),
+                      updatedAt: product.updatedAt,
+                    ),
+                    createdAt: deletedAt,
+                  ),
+                );
+              }
+              await syncQueue.enqueue(
+                OutboxEntry(
+                  entity: SyncEntityType.transaction,
+                  entityId: id,
+                  operation: SyncOperation.delete,
+                  payload: FirestoreSchema.transactionDeletionDocument(
+                    deletedAt: deletedAt,
+                  ),
+                  createdAt: deletedAt,
+                ),
+              );
+            },
     );
   }
 
@@ -266,6 +344,16 @@ class DriftTransactionRepository implements TransactionRepository {
         changeAmount: row.changeAmount,
         itemCount: totalQty,
         summaryTitle: title,
+        items: List<TransactionItemSnapshot>.unmodifiable([
+          for (final item in items)
+            TransactionItemSnapshot(
+              productId: item.productId,
+              productName: item.productName,
+              quantity: item.quantity,
+              unitPrice: item.unitPrice,
+              subtotal: item.subtotal,
+            ),
+        ]),
       );
     }).toList();
   }

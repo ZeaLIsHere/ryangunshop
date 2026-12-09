@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../app/routing/app_router.dart';
+import '../../../core/config/server_clock.dart';
 import '../../../core/data/transaction_repository.dart' as db;
 import '../../../core/format/rupiah.dart';
 import '../../../core/session/app_session.dart';
@@ -235,7 +236,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         children: [
                           _action('Hari ini', () {
                             setState(() => _showAll = false);
-                            _model.selectDay(DateTime.now());
+                            _model.selectDay(ServerClock.now());
                           }),
                           const Spacer(),
                           IconButton(

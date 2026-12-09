@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/config/server_clock.dart';
 import '../../../core/data/transaction_repository.dart';
 import '../../../core/format/rupiah.dart';
 import '../../../core/session/app_session.dart';
@@ -42,7 +43,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     if (session == null) return;
     try {
       final records = await session.productRepository.listProducts();
-      final now = DateTime.now();
+      final now = ServerClock.now();
       // Mengambil 30 hari transaksi agar seluruh statistik mencakup data toko yang ada
       final period = DashboardPeriod(now, 30);
       final txs = await session.transactionRepository.listForPeriod(
@@ -109,7 +110,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
       ];
 
       // 3. Tren Penjualan 7 Hari Terakhir Dinamis (Mundur dari hari ini)
-      final weeklyPeriod = DashboardPeriod(DateTime.now(), 7);
+      final weeklyPeriod = DashboardPeriod(ServerClock.now(), 7);
       final trendPoints = weeklyPeriod.dailyTotals(txs);
       final dayNames = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
       final trend = [
@@ -178,7 +179,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
         slowMoving: slowMoving,
       );
     } else {
-      final weeklyPeriod = DashboardPeriod(DateTime.now(), 7);
+      final weeklyPeriod = DashboardPeriod(ServerClock.now(), 7);
       final emptyTrendPoints = weeklyPeriod.dailyTotals(const []);
       final dayNames = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
       final emptyTrend = [

@@ -7,6 +7,7 @@ import '../../features/auth/model/cashier_invitation.dart';
 import '../../features/auth/model/store_info.dart';
 import '../../features/auth/model/store_member.dart';
 import '../../features/auth/model/user_account.dart';
+import '../config/server_clock.dart';
 import '../session/user_role.dart';
 import 'auth_repository.dart';
 import 'in_memory_auth_repository.dart';
@@ -318,7 +319,7 @@ class LiveFirebaseAuthGateway implements FirebaseAuthGateway {
         _firestore.collection(_invitationsCollection).doc(invitation.id),
         {
           'status': InvitationStatus.accepted.name,
-          'respondedAt': Timestamp.fromDate(respondedAt),
+          'respondedAt': FieldValue.serverTimestamp(),
         },
       );
       batch.set(
@@ -362,7 +363,7 @@ class LiveFirebaseAuthGateway implements FirebaseAuthGateway {
           .doc(invitationId)
           .update({
             'status': status.name,
-            'respondedAt': Timestamp.fromDate(respondedAt),
+            'respondedAt': FieldValue.serverTimestamp(),
           });
     } on FirebaseException catch (e) {
       throw AuthException(_mapFirestoreError(e));
@@ -434,12 +435,14 @@ class FirebaseAuthRepository implements AuthRepository {
   FirebaseAuthRepository({
     FirebaseAuthGateway? gateway,
     LocalAuthStore? localCache,
+    this.disableLocalCache = false,
     this.networkTimeout = const Duration(seconds: 8),
   }) : _gateway = gateway ?? LiveFirebaseAuthGateway(),
        _localStore = localCache ?? InMemoryAuthRepository();
 
   final FirebaseAuthGateway _gateway;
   final LocalAuthStore _localStore;
+  final bool disableLocalCache;
   final Duration networkTimeout;
 
   @override
@@ -458,7 +461,7 @@ class FirebaseAuthRepository implements AuthRepository {
       displayName: cleanName,
     );
 
-    final now = DateTime.now();
+    final now = ServerClock.now();
     final storeId = 'str-${now.millisecondsSinceEpoch}';
     final trimmedAddress = storeAddress?.trim();
     final store = StoreInfo(
@@ -501,7 +504,9 @@ class FirebaseAuthRepository implements AuthRepository {
       );
     }
 
-    await _localStore.cacheAuthenticatedSession(user, store: store);
+    if (!disableLocalCache) {
+      await _localStore.cacheAuthenticatedSession(user, store: store);
+    }
     return user;
   }
 
@@ -525,7 +530,7 @@ class FirebaseAuthRepository implements AuthRepository {
       email: cleanEmail,
       role: UserRole.cashier,
       activeStoreId: null,
-      createdAt: DateTime.now(),
+      createdAt: ServerClock.now(),
     );
 
     try {
@@ -538,7 +543,9 @@ class FirebaseAuthRepository implements AuthRepository {
       );
     }
 
-    await _localStore.cacheAuthenticatedSession(cashier);
+    if (!disableLocalCache) {
+      await _localStore.cacheAuthenticatedSession(cashier);
+    }
     return cashier;
   }
 
@@ -565,10 +572,16 @@ class FirebaseAuthRepository implements AuthRepository {
         user = provisioned.user;
         store = provisioned.store;
       } else if (user.isOwner && user.activeStoreId == null) {
-        // Migrasi otomatis bila akun Pemilik sebelumnya hanya memiliki toko lokal.
-        final migrated = await _migrateLegacyLocalOwnerStore(user);
-        user = migrated.user;
-        store = migrated.store;
+        if (disableLocalCache) {
+          final migrated = await _provisionOwnerProfileAndStore(identity);
+          user = migrated.user;
+          store = migrated.store;
+        } else {
+          // Migrasi otomatis bila akun Pemilik sebelumnya hanya memiliki toko lokal.
+          final migrated = await _migrateLegacyLocalOwnerStore(user);
+          user = migrated.user;
+          store = migrated.store;
+        }
       } else if (user.activeStoreId != null) {
         store = await _gateway
             .fetchStore(user.activeStoreId!)
@@ -576,6 +589,12 @@ class FirebaseAuthRepository implements AuthRepository {
       }
     } catch (error) {
       if (error is AuthException) rethrow;
+      if (disableLocalCache) {
+        await _gateway.signOut();
+        throw const AuthException(
+          'Koneksi internet diperlukan untuk masuk. Server tidak terjangkau.',
+        );
+      }
       final cachedUser = await _localStore.getCachedUserById(identity.uid);
       if (cachedUser != null) {
         user = cachedUser;
@@ -589,21 +608,27 @@ class FirebaseAuthRepository implements AuthRepository {
       }
     }
 
-    await _localStore.cacheAuthenticatedSession(user, store: store);
+    if (!disableLocalCache) {
+      await _localStore.cacheAuthenticatedSession(user, store: store);
+    }
     return user;
   }
 
   @override
   Future<void> logout() async {
     await _gateway.signOut();
-    await _localStore.logout();
+    if (!disableLocalCache) {
+      await _localStore.logout();
+    }
   }
 
   @override
   Future<UserAccount?> getCurrentUser() async {
     final identity = _gateway.currentIdentity;
     if (identity == null) {
-      await _localStore.logout();
+      if (!disableLocalCache) {
+        await _localStore.logout();
+      }
       return null;
     }
 
@@ -614,18 +639,32 @@ class FirebaseAuthRepository implements AuthRepository {
       if (user != null) {
         StoreInfo? store;
         if (user.isOwner && user.activeStoreId == null) {
-          final migrated = await _migrateLegacyLocalOwnerStore(user);
-          user = migrated.user;
-          store = migrated.store;
+          if (disableLocalCache) {
+            final migrated = await _provisionOwnerProfileAndStore(identity);
+            user = migrated.user;
+            store = migrated.store;
+          } else {
+            final migrated = await _migrateLegacyLocalOwnerStore(user);
+            user = migrated.user;
+            store = migrated.store;
+          }
         } else if (user.activeStoreId != null) {
           store = await _gateway
               .fetchStore(user.activeStoreId!)
               .timeout(networkTimeout);
         }
-        await _localStore.cacheAuthenticatedSession(user, store: store);
+        if (!disableLocalCache) {
+          await _localStore.cacheAuthenticatedSession(user, store: store);
+        }
         return user;
       }
+      if (disableLocalCache) return null;
     } catch (_) {
+      if (disableLocalCache) {
+        throw const AuthException(
+          'Koneksi internet diperlukan. Gagal terhubung ke server.',
+        );
+      }
       // Fallback ke cache SQLite lokal bila perangkat sedang offline.
     }
 
@@ -636,8 +675,10 @@ class FirebaseAuthRepository implements AuthRepository {
   Future<StoreInfo?> getStore(String storeId) async {
     try {
       final store = await _gateway.fetchStore(storeId).timeout(networkTimeout);
-      if (store != null) return store;
-    } catch (_) {}
+      if (store != null || disableLocalCache) return store;
+    } catch (_) {
+      if (disableLocalCache) rethrow;
+    }
     return _localStore.getStore(storeId);
   }
 
@@ -702,7 +743,7 @@ class FirebaseAuthRepository implements AuthRepository {
         .fetchUserProfile(store.ownerId)
         .timeout(networkTimeout);
 
-    final now = DateTime.now();
+    final now = ServerClock.now();
     final invitation = CashierInvitation(
       id: 'inv-${now.millisecondsSinceEpoch}',
       storeId: storeId,
@@ -748,7 +789,7 @@ class FirebaseAuthRepository implements AuthRepository {
       throw const AuthException('Profil kasir tidak ditemukan.');
     }
 
-    final now = DateTime.now();
+    final now = ServerClock.now();
     await _gateway
         .acceptInvitation(
           invitation: invitation,
@@ -757,11 +798,13 @@ class FirebaseAuthRepository implements AuthRepository {
         )
         .timeout(networkTimeout);
 
-    final store = await getStore(invitation.storeId);
-    await _localStore.cacheAuthenticatedSession(
-      cashier.copyWith(activeStoreId: invitation.storeId),
-      store: store,
-    );
+    if (!disableLocalCache) {
+      final store = await getStore(invitation.storeId);
+      await _localStore.cacheAuthenticatedSession(
+        cashier.copyWith(activeStoreId: invitation.storeId),
+        store: store,
+      );
+    }
   }
 
   @override
@@ -769,7 +812,7 @@ class FirebaseAuthRepository implements AuthRepository {
       .updateInvitationStatus(
         invitationId: invitationId,
         status: InvitationStatus.rejected,
-        respondedAt: DateTime.now(),
+        respondedAt: ServerClock.now(),
       )
       .timeout(networkTimeout);
 
@@ -778,7 +821,7 @@ class FirebaseAuthRepository implements AuthRepository {
       .updateInvitationStatus(
         invitationId: invitationId,
         status: InvitationStatus.cancelled,
-        respondedAt: DateTime.now(),
+        respondedAt: ServerClock.now(),
       )
       .timeout(networkTimeout);
 
@@ -797,7 +840,7 @@ class FirebaseAuthRepository implements AuthRepository {
   Future<({UserAccount user, StoreInfo store})> _provisionOwnerProfileAndStore(
     AuthIdentity identity,
   ) async {
-    final now = DateTime.now();
+    final now = ServerClock.now();
     final fallbackName = (identity.displayName?.trim().isNotEmpty ?? false)
         ? identity.displayName!.trim()
         : identity.email.split('@').first;
@@ -916,7 +959,7 @@ Map<String, Object?> _userToFirestore(UserAccount user) => {
   'email': user.email.trim().toLowerCase(),
   'role': user.role.name,
   'activeStoreId': user.activeStoreId,
-  'createdAt': Timestamp.fromDate(user.createdAt),
+  'createdAt': FieldValue.serverTimestamp(),
 };
 
 UserAccount _userFromFirestore(String id, Map<String, dynamic> data) =>
@@ -936,7 +979,7 @@ Map<String, Object?> _storeToFirestore(StoreInfo store) => {
   'name': store.name,
   'ownerId': store.ownerId,
   'address': store.address,
-  'createdAt': Timestamp.fromDate(store.createdAt),
+  'createdAt': FieldValue.serverTimestamp(),
 };
 
 StoreInfo _storeFromFirestore(String id, Map<String, dynamic> data) =>
@@ -955,7 +998,7 @@ Map<String, Object?> _memberToFirestore(StoreMember member) => {
   'userName': member.userName,
   'userEmail': member.userEmail.trim().toLowerCase(),
   'role': member.role,
-  'joinedAt': Timestamp.fromDate(member.joinedAt),
+  'joinedAt': FieldValue.serverTimestamp(),
   'isActive': member.isActive,
 };
 
@@ -979,10 +1022,8 @@ Map<String, Object?> _invitationToFirestore(CashierInvitation inv) => {
   'ownerEmail': inv.ownerEmail.trim().toLowerCase(),
   'cashierEmail': inv.cashierEmail.trim().toLowerCase(),
   'status': inv.status.name,
-  'createdAt': Timestamp.fromDate(inv.createdAt),
-  'respondedAt': inv.respondedAt == null
-      ? null
-      : Timestamp.fromDate(inv.respondedAt!),
+  'createdAt': FieldValue.serverTimestamp(),
+  'respondedAt': inv.respondedAt == null ? null : FieldValue.serverTimestamp(),
 };
 
 CashierInvitation _invitationFromFirestore(
@@ -1006,8 +1047,8 @@ DateTime _parseDateTime(Object? value) {
   if (value is Timestamp) return value.toDate();
   if (value is DateTime) return value;
   if (value is String && value.isNotEmpty) {
-    return DateTime.tryParse(value) ?? DateTime.now();
+    return DateTime.tryParse(value) ?? ServerClock.now();
   }
   if (value is int) return DateTime.fromMillisecondsSinceEpoch(value);
-  return DateTime.now();
+  return ServerClock.now();
 }

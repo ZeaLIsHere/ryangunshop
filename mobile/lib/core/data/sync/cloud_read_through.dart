@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../app_database.dart';
 import '../product_record.dart';
+import '../transaction_repository.dart';
 
 import 'firestore_schema.dart';
 
@@ -183,10 +184,29 @@ class CloudReadThrough extends ChangeNotifier {
           );
         }
       }
-      final transactions = [
-        for (final entry in snapshot.transactions.entries)
-          FirestoreSchema.transactionFromDocument(entry.key, entry.value),
-      ];
+      final deletedTransactions = <String>{};
+      final transactions = <TransactionRecord>[];
+      for (final entry in snapshot.transactions.entries) {
+        if (entry.value['deletedAt'] != null) {
+          FirestoreSchema.validateDocument(entry.key, entry.value);
+          final updated = FirestoreSchema.documentDate(
+            entry.value['updatedAt'],
+          );
+          final deletedAt = FirestoreSchema.documentDate(
+            entry.value['deletedAt'],
+          );
+          if (deletedAt != updated) {
+            throw const FormatException(
+              'Waktu tombstone transaksi tidak sesuai',
+            );
+          }
+          deletedTransactions.add(entry.key);
+        } else {
+          transactions.add(
+            FirestoreSchema.transactionFromDocument(entry.key, entry.value),
+          );
+        }
+      }
       await database.transaction(() async {
         if (_disposed) return;
         // Termasuk write yang sudah diunggah/dihapus dari outbox saat fetch.
@@ -205,6 +225,16 @@ class CloudReadThrough extends ChangeNotifier {
         for (final id in deleted) {
           if (!pending.contains('product/$id')) {
             await database.deleteProduct(id);
+          }
+        }
+        for (final id in deletedTransactions) {
+          if (!pending.contains('transaction/$id')) {
+            await (database.delete(
+              database.transactionItems,
+            )..where((row) => row.transactionId.equals(id))).go();
+            await (database.delete(
+              database.transactions,
+            )..where((row) => row.id.equals(id))).go();
           }
         }
         // Tidak ada penghapusan berdasarkan absennya dokumen dari snapshot.

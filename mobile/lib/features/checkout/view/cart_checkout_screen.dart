@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/config/server_clock.dart';
 import '../../../core/format/rupiah.dart';
 import '../../../core/data/app_database.dart';
 import '../../../core/data/transaction_repository.dart';
@@ -284,7 +285,7 @@ class CartCheckoutScreen extends StatelessWidget {
                                       : (received, change) async {
                                           await session.flushCartDraft();
                                           final id =
-                                              'TRX-${DateTime.now().microsecondsSinceEpoch}';
+                                              'TRX-${ServerClock.now().microsecondsSinceEpoch}';
                                           await localTransactions.checkout(
                                             transactionId: id,
                                             paymentMethod: 'cash',

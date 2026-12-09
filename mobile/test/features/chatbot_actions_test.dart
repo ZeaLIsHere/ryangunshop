@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ryangunshop/core/config/env.dart';
+import 'package:ryangunshop/core/data/app_database.dart' show CheckoutLine;
 import 'package:ryangunshop/core/data/product_record.dart';
 import 'package:ryangunshop/core/data/product_repository.dart';
 import 'package:ryangunshop/core/data/in_memory_product_repository.dart';
@@ -661,6 +662,188 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Edit draft'), findsOneWidget);
     expect(find.textContaining('Modal (wajib'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('storeSummary mendukung cakupan sebagian, penuh, dan margin modal nyata', () async {
+    final session = AppSession();
+    final vm = ChatbotViewModel()..session = session;
+    addTearDown(vm.dispose);
+    addTearDown(session.dispose);
+
+    await session.productRepository.save(
+      const ProductRecord(
+        id: 'p1',
+        name: 'Kopi',
+        salePrice: 5000,
+        costPrice: 3000,
+        stock: 2,
+        category: 'Minuman',
+      ),
+    );
+    await session.productRepository.save(
+      const ProductRecord(
+        id: 'p2',
+        name: 'Roti',
+        salePrice: 4000,
+        costPrice: 0,
+        stock: 0,
+        category: 'Makanan',
+      ),
+    );
+    await session.transactionRepository.checkout(
+      transactionId: 'TRX-1',
+      paymentMethod: 'cash',
+      totalAmount: 5000,
+      cashReceived: 5000,
+      changeAmount: 0,
+      lines: const [
+        CheckoutLine(
+          productId: 'p1',
+          quantity: 1,
+          unitPrice: 5000,
+          subtotal: 5000,
+        ),
+      ],
+    );
+
+    final stockOnly = await vm.handleTool('get_store_summary', {
+      'scope': 'stock',
+      'days': 7,
+    });
+    expect(stockOnly['scope'], 'stock');
+    expect(stockOnly['periode_hari'], 7);
+    expect(stockOnly['stok_menipis'], 1);
+    expect(stockOnly['stok_habis'], 1);
+    expect(stockOnly.containsKey('penjualan_bersih'), isFalse);
+
+    final fullStats = await vm.handleTool('get_store_summary', {
+      'scope': 'all',
+      'days': 30,
+    });
+    expect(fullStats['penjualan_bersih'], 5000);
+    expect(fullStats['jumlah_nota'], 1);
+    expect(fullStats['nilai_jual_inventaris'], 5000);
+    expect(fullStats['laba'].toString(), contains('Rp2000'));
+    expect((fullStats['lambat_laku'] as List).isNotEmpty, isTrue);
+  });
+
+  test('hapus produk wajib search, pilih jika ambigu, dan khusus pemilik', () async {
+    final session = AppSession();
+    final vm = ChatbotViewModel()..session = session;
+    addTearDown(vm.dispose);
+    addTearDown(session.dispose);
+
+    await session.productRepository.save(
+      const ProductRecord(id: 'p1', name: 'Teh Manis', salePrice: 5000, stock: 5),
+    );
+    await session.productRepository.save(
+      const ProductRecord(id: 'p2', name: 'Teh Tawar', salePrice: 4000, stock: 8),
+    );
+
+    await expectLater(
+      vm.handleTool('prepare_delete_product', {'product_id': 'p1'}),
+      throwsFormatException,
+    );
+
+    await vm.handleTool('search_products', {'query': 'Teh'});
+    await expectLater(
+      vm.handleTool('prepare_delete_product', {'product_id': 'p1'}),
+      throwsFormatException,
+    );
+
+    vm.selectProduct('p1');
+    session.selectRole(UserRole.cashier);
+    await expectLater(
+      vm.handleTool('prepare_delete_product', {'product_id': 'p1'}),
+      throwsFormatException,
+    );
+
+    session.selectRole(UserRole.owner);
+    await vm.handleTool('prepare_delete_product', {'product_id': 'p1'});
+    final action = vm.actions.single;
+    expect(action.product?.name, 'Teh Manis');
+    expect((await session.productRepository.listProducts()).length, 2);
+
+    session.selectRole(UserRole.cashier);
+    expect(await vm.confirmAction(action), isFalse);
+    expect((await session.productRepository.listProducts()).length, 2);
+
+    session.selectRole(UserRole.owner);
+    expect(await vm.confirmAction(action), isTrue);
+    final remaining = await session.productRepository.listProducts();
+    expect(remaining.length, 1);
+    expect(remaining.single.id, 'p2');
+  });
+
+  testWidgets('kartu hapus produk dan hapus transaksi konfirmasi & kembalikan stok', (
+    tester,
+  ) async {
+    final session = AppSession();
+    addTearDown(session.dispose);
+    final vm = ChatbotViewModel()..session = session;
+    await session.productRepository.save(
+      const ProductRecord(id: 'p1', name: 'Kopi Susu', salePrice: 8000, stock: 10),
+    );
+    await session.transactionRepository.checkout(
+      transactionId: 'TRX-DEL-1',
+      paymentMethod: 'cash',
+      totalAmount: 16000,
+      cashReceived: 20000,
+      changeAmount: 4000,
+      lines: const [
+        CheckoutLine(
+          productId: 'p1',
+          quantity: 2,
+          unitPrice: 8000,
+          subtotal: 16000,
+        ),
+      ],
+    );
+    expect((await session.productRepository.listProducts()).single.stock, 8);
+
+    await vm.handleTool('list_transactions', {'days': 7, 'query': 'Kopi'});
+    await vm.handleTool('prepare_delete_transaction', {
+      'transaction_id': 'TRX-DEL-1',
+      'restore_stock': true,
+    });
+
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: AppSessionScope(
+          session: session,
+          child: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(360, 800),
+              textScaler: TextScaler.linear(1.3),
+            ),
+            child: ChatbotScreen(viewModel: vm),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Hapus Transaksi'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('Hapus Transaksi'));
+    await tester.pumpAndSettle();
+    expect(find.text('Konfirmasi hapus transaksi'), findsOneWidget);
+    await tester.tap(find.text('Hapus Transaksi'));
+    await tester.pumpAndSettle();
+
+    expect(
+      await session.transactionRepository.findById('TRX-DEL-1'),
+      isNull,
+    );
+    expect((await session.productRepository.listProducts()).single.stock, 10);
     expect(tester.takeException(), isNull);
   });
 }

@@ -101,6 +101,21 @@ class InMemoryTransactionRepository implements TransactionRepository {
       _transactions.where((row) => row.id == id).firstOrNull;
 
   @override
+  Future<void> deleteTransaction(
+    String id, {
+    bool restoreStock = true,
+  }) async {
+    final index = _transactions.indexWhere((row) => row.id == id);
+    if (index < 0) return;
+    final removed = _transactions.removeAt(index);
+    if (restoreStock && productRepository != null) {
+      productRepository!.restoreStock({
+        for (final item in removed.items) item.productId: item.quantity,
+      });
+    }
+  }
+
+  @override
   Future<List<TransactionRecord>> listRecent({int limit = 20}) async {
     return _transactions.take(limit).toList();
   }

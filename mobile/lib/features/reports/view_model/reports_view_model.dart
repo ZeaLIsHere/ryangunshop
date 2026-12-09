@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../core/config/server_clock.dart';
 import '../../../core/data/transaction_repository.dart' as db;
 import '../model/report_payment_method.dart';
 import '../model/report_scenario.dart';
@@ -28,7 +29,7 @@ class ReportsViewModel extends ChangeNotifier {
     this.initialRecords,
     this.loadDelay = const Duration(milliseconds: 350),
     DateTime? day,
-  }) : selectedDay = _localDay(day ?? DateTime.now()),
+  }) : selectedDay = _localDay(day ?? ServerClock.now()),
        _scenario = initialRecords != null
            ? ReportScenario.withData
            : ReportScenario.empty;
