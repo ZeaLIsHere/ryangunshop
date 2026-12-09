@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../../../core/config/server_clock.dart';
 import '../../../core/data/monitor_layout_repository.dart';
 import '../../../core/data/product_record.dart';
 import '../model/monitor_layout.dart';
@@ -211,7 +212,7 @@ class MonitorViewModel extends ChangeNotifier {
     for (var y = 0; y <= draft!.gridHeight - type.height; y++) {
       for (var x = 0; x <= draft!.gridWidth - type.width; x++) {
         final id =
-            'object_${DateTime.now().microsecondsSinceEpoch}_${_sequence++}';
+            'object_${ServerClock.now().microsecondsSinceEpoch}_${_sequence++}';
         final fixture = MonitorFixture(
           id: id,
           type: type,

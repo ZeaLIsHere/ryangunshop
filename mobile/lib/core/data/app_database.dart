@@ -369,6 +369,61 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
+  /// Menghapus nota beserta baris itemnya secara atomik dan opsional mengembalikan stok.
+  Future<List<Product>> deleteTransactionAndRestoreStock(
+    String transactionId, {
+    bool restoreStock = true,
+    Future<void> Function(List<Product> restoredProducts)? afterWrite,
+  }) {
+    if (transactionId.trim().isEmpty) {
+      throw ArgumentError('ID transaksi wajib diisi');
+    }
+    return localWrite(() async {
+      final existing = await (select(
+        transactions,
+      )..where((row) => row.id.equals(transactionId))).getSingleOrNull();
+      if (existing == null) return const <Product>[];
+
+      final itemRows = await (select(
+        transactionItems,
+      )..where((row) => row.transactionId.equals(transactionId))).get();
+
+      final restored = <Product>[];
+      if (restoreStock) {
+        final now = DateTime.now();
+        for (final item in itemRows) {
+          final product = await (select(
+            products,
+          )..where((row) => row.id.equals(item.productId))).getSingleOrNull();
+          if (product == null) continue;
+          final nextStock = product.stock + item.quantity;
+          await (update(
+            products,
+          )..where((row) => row.id.equals(product.id))).write(
+            ProductsCompanion(
+              stock: Value(nextStock),
+              updatedAt: Value(now),
+            ),
+          );
+          final updated = await (select(
+            products,
+          )..where((row) => row.id.equals(product.id))).getSingle();
+          restored.add(updated);
+        }
+      }
+
+      await (delete(
+        transactionItems,
+      )..where((row) => row.transactionId.equals(transactionId))).go();
+      await (delete(
+        transactions,
+      )..where((row) => row.id.equals(transactionId))).go();
+
+      await afterWrite?.call(restored);
+      return restored;
+    });
+  }
+
   /// Menjaga cache produk, nota, keranjang, dan layout lokal terisolasi per toko
   /// saat pengguna berpindah ke toko berbeda di perangkat yang sama.
   Future<bool> ensureStoreScope(

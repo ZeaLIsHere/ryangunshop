@@ -719,5 +719,34 @@ void main() {
       );
       expect((await database.listProducts()).single.id, 'produk-a');
     });
+
+    test('mode fully online (disableLocalCache) menolak fallback lokal saat offline', () async {
+      final onlineRepo = FirebaseAuthRepository(
+        gateway: gateway,
+        localCache: localCache,
+        disableLocalCache: true,
+      );
+      await onlineRepo.registerOwner(
+        name: 'Pemilik Online',
+        email: 'online@ryangunshop.id',
+        password: 'password123',
+        storeName: 'Toko Online',
+      );
+      expect(await localCache.getCurrentUser(), isNull);
+
+      gateway.failNetworkOnFetch = true;
+      await expectLater(
+        onlineRepo.getCurrentUser(),
+        throwsA(isA<AuthException>()),
+      );
+      await onlineRepo.logout();
+      await expectLater(
+        onlineRepo.login(
+          email: 'online@ryangunshop.id',
+          password: 'password123',
+        ),
+        throwsA(isA<AuthException>()),
+      );
+    });
   });
 }

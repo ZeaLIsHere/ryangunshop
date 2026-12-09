@@ -5,6 +5,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/config/server_clock.dart';
 import '../../../core/data/transaction_repository.dart' as db;
 import '../../../core/format/rupiah.dart';
 import '../view_model/reports_view_model.dart';
@@ -13,7 +14,7 @@ import '../view_model/reports_view_model.dart';
 class DailyReportExport {
   DailyReportExport(ReportsViewModel model, {DateTime? generatedAt})
     : day = model.selectedDay,
-      generatedAt = (generatedAt ?? DateTime.now()).toLocal(),
+      generatedAt = (generatedAt ?? ServerClock.now()).toLocal(),
       records = List<db.TransactionRecord>.unmodifiable(model.dailyRecords),
       gross = model.grossAmount,
       discount = model.discountAmount,

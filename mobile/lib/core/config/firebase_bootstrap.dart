@@ -1,6 +1,10 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 
 import '../data/sync/firestore_schema.dart';
+import 'server_clock.dart';
 
 /// Penyalaan Firebase yang aman untuk aplikasi offline-first.
 ///
@@ -89,6 +93,12 @@ abstract final class FirebaseBootstrap {
     }
     try {
       _app = await Firebase.initializeApp(options: options);
+      try {
+        FirebaseFirestore.instance.settings = const Settings(
+          persistenceEnabled: false,
+        );
+      } catch (_) {}
+      unawaited(ServerClock.syncFromHttp());
       _lastError = null;
       return true;
     } catch (error) {

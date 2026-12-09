@@ -26,6 +26,16 @@ void main() {
     expect(viewModel.replyFor('bagaimana cara pindai?'), contains('Scan'));
     expect(viewModel.replyFor('qris'), contains('QRIS'));
     expect(viewModel.replyFor('berita acak'), contains('IyanBoT'));
+    expect(
+      viewModel.replyFor('bagaimana cara meningkatkan kualitas usaha saya?'),
+      contains('Statistik'),
+    );
+    expect(viewModel.replyFor('hapus produk teh'), contains('Hapus Produk'));
+    expect(
+      viewModel.replyFor('hapus transaksi terakhir'),
+      contains('kartu'),
+    );
+    expect(viewModel.replyFor('info toko'), contains('Ringkasan toko'));
 
     viewModel.dispose();
   });
@@ -127,8 +137,10 @@ void main() {
     final systemPrompt =
         (messages.first as Map<String, dynamic>)['content'] as String;
     expect(systemPrompt, contains('bukan berarti kosong'));
+    expect(systemPrompt, contains('semua statistik atau hanya sebagian'));
+    expect(systemPrompt, contains('Mode Guru Usaha'));
     expect(body['parallel_tool_calls'], false);
-    expect((body['tools'] as List).length, 4);
+    expect((body['tools'] as List).length, 7);
     expect(systemPrompt, isNot(contains('Deterjen bubuk')));
     expect(systemPrompt, isNot(contains('Beras pandan')));
   });

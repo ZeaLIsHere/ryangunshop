@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/config/server_clock.dart';
 import '../../../core/data/transaction_repository.dart';
 import '../../../core/session/app_session.dart';
 import '../../../core/session/completed_transaction.dart';
@@ -67,13 +68,12 @@ class _CashierDashboardState extends State<CashierDashboard> {
   >
   _load() async {
     final session = AppSessionScope.of(context);
-    final daily = await session.transactionRepository.listForDay(
-      DateTime.now(),
-    );
+    final now = ServerClock.now();
+    final daily = await session.transactionRepository.listForDay(now);
     final rawRecent = await session.transactionRepository.listRecent(limit: 20);
-    final now = DateTime.now();
+    final cutoff = now.add(const Duration(seconds: 5));
     final nonFuture = rawRecent
-        .where((t) => !t.createdAt.toLocal().isAfter(now))
+        .where((t) => !t.createdAt.toLocal().isAfter(cutoff))
         .toList();
     final realRecent = nonFuture.where((t) => !t.id.endsWith('-RG1')).toList();
     final recent = (realRecent.isNotEmpty ? realRecent : nonFuture)

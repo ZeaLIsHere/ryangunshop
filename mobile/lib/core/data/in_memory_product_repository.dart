@@ -21,6 +21,17 @@ class InMemoryProductRepository implements ProductRepository {
     }
   }
 
+  /// Mengembalikan stok saat transaksi dihapus; produk yang sudah terhapus dilewati.
+  void restoreStock(Map<String, int> quantities) {
+    for (final entry in quantities.entries) {
+      final product = _products[entry.key];
+      if (product == null) continue;
+      _products[entry.key] = product.copyWith(
+        stock: product.stock + entry.value,
+      );
+    }
+  }
+
   @override
   Future<List<ProductRecord>> listProducts() async => _products.values.toList();
 

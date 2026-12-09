@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../core/config/firebase_bootstrap.dart';
+import '../core/config/server_clock.dart';
 import '../core/data/app_database.dart';
 import '../core/data/drift_auth_repository.dart';
 import '../core/data/firebase_auth_repository.dart';
@@ -97,12 +98,24 @@ class _RyanGunshopAppState extends State<RyanGunshopApp> {
                 localCache: _database != null
                     ? DriftAuthRepository(_database)
                     : null,
+                disableLocalCache: _database == null,
               )
             : null,
         productRepositoryOverride: _remoteProducts,
         transactionRepositoryOverride: _remoteTransactions,
         onStoreActivated: () {
-          if (_syncEngine != null && _session.activeStoreId != null) {
+          final storeId = _session.activeStoreId;
+          if (storeId != null && FirebaseBootstrap.isReady) {
+            unawaited(
+              ServerClock.syncWithFirestore(
+                FirebaseFirestore.instance,
+                storeId,
+              ),
+            );
+            _remoteProducts?.syncStore(storeId);
+            _remoteTransactions?.syncStore(storeId);
+          }
+          if (_syncEngine != null && storeId != null) {
             unawaited(_syncEngine.flush());
           }
         },
@@ -136,6 +149,10 @@ class _RyanGunshopAppState extends State<RyanGunshopApp> {
 
   void _refreshStartup() {
     if (mounted) setState(() {});
+    if (!_session.isAuthenticated || _session.activeStoreId == null) {
+      _remoteProducts?.stopSync();
+      _remoteTransactions?.stopSync();
+    }
     if (_syncEngine != null &&
         _session.isAuthenticated &&
         _session.activeStoreId != null) {
@@ -147,6 +164,8 @@ class _RyanGunshopAppState extends State<RyanGunshopApp> {
   void dispose() {
     _syncTimer?.cancel();
     _session.removeListener(_refreshStartup);
+    _remoteProducts?.dispose();
+    _remoteTransactions?.dispose();
     final database = _database;
     final pendingWrites = database == null
         ? null
